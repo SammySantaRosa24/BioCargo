@@ -48,6 +48,8 @@ function makePool() {
           telefone: row.telefone
         }]];
       }
+      if (sql.includes('WHERE cpf = ? AND usuario_id <> ?')) return [[]];
+      if (sql.startsWith('SELECT id FROM motorista WHERE usuario_id')) return [[{ id: profiles.MOTORISTA.id }]];
       if (sql.includes('FROM motorista') && sql.includes('SELECT')) {
         const row = profiles.MOTORISTA;
         return [[{
@@ -155,5 +157,26 @@ test('returns own driver profile and validates availability as a boolean', async
       body: JSON.stringify({ disponivel: true })
     });
     assert.equal(validPatch.status, 200);
+  });
+});
+
+test('validates and normalizes a driver CPF before updating the profile', async () => {
+  await withApi(async (baseUrl, pool) => {
+    const invalid = await fetch(`${baseUrl}/api/v1/drivers/me`, {
+      method: 'PATCH',
+      headers: { 'x-test-user': '2', 'content-type': 'application/json' },
+      body: JSON.stringify({ cpf: '111.111.111-11' })
+    });
+    assert.equal(invalid.status, 422);
+    assert.equal(pool.calls.some(({ sql }) => sql.startsWith('UPDATE motorista')), false);
+
+    const valid = await fetch(`${baseUrl}/api/v1/drivers/me`, {
+      method: 'PATCH',
+      headers: { 'x-test-user': '2', 'content-type': 'application/json' },
+      body: JSON.stringify({ cpf: '000.000.001-91' })
+    });
+    assert.equal(valid.status, 200);
+    const update = pool.calls.find(({ sql }) => sql.startsWith('UPDATE motorista'));
+    assert.deepEqual(update.values, ['00000000191', 2]);
   });
 });

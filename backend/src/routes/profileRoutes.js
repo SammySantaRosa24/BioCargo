@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { requireAuthenticatedUser } from '../middleware/authorization.js';
-import { isValidCnpj, normalizeCnpj } from '../utils/brazilianDocuments.js';
+import { isValidCnpj, isValidCpf, normalizeCnpj, normalizeCpf } from '../utils/brazilianDocuments.js';
 
 const COMPANY_FIELDS = {
   razaoSocial: { column: 'razao_social', required: true, maxLength: 255 },
@@ -47,6 +47,16 @@ function buildUpdate(fields, body) {
       const normalized = normalizeCnpj(value);
       if (!isValidCnpj(normalized)) {
         return { error: 'CNPJ deve conter 14 numeros e digitos verificadores validos.', status: 422 };
+      }
+      assignments.push(`${field.column} = ?`);
+      values.push(normalized);
+      continue;
+    }
+
+    if (key === 'cpf') {
+      const normalized = normalizeCpf(value);
+      if (!isValidCpf(normalized)) {
+        return { error: 'CPF deve conter 11 numeros e digitos verificadores validos.', status: 422 };
       }
       assignments.push(`${field.column} = ?`);
       values.push(normalized);
@@ -167,7 +177,7 @@ export function createProfileRouter(pool) {
         if (cpf !== undefined) {
           const [existingCpf] = await pool.execute(
             'SELECT id FROM motorista WHERE cpf = ? AND usuario_id <> ? LIMIT 1',
-            [cpf.trim(), req.authenticatedUser.id]
+            [normalizeCpf(cpf), req.authenticatedUser.id]
           );
           if (existingCpf.length > 0) return res.status(409).json({ message: 'Este CPF já está cadastrado.' });
         }

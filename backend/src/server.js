@@ -15,7 +15,7 @@ import { createAdminRouter } from './routes/adminRoutes.js';
 import { createDemandRouter } from './routes/demandRoutes.js';
 import { createDeliveryRouter } from './routes/deliveryRoutes.js';
 import { createDriverPhotoRouter } from './routes/driverPhotoRoutes.js';
-import { isValidCnpj, normalizeCnpj } from './utils/brazilianDocuments.js';
+import { isValidCnpj, isValidCpf, normalizeCnpj, normalizeCpf } from './utils/brazilianDocuments.js';
 import { hashPassword, verifyPassword } from './utils/passwords.js';
 import { isCnpjAvailable } from './utils/registrationValidation.js';
 import { inspectPrivateImage, optionalMultipartRaw, parseMultipartBody, removePrivateFile, storePrivateImage } from './utils/privateImages.js';
@@ -95,6 +95,9 @@ app.post('/api/v1/auth/register/company', async (req, res) => {
 
   const emailNormalizado = email.trim().toLowerCase();
   const cnpjNormalizado = normalizeCnpj(cnpj);
+  if (emailNormalizado.length > 255 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNormalizado)) {
+    return res.status(422).json({ message: 'Informe um e-mail válido.' });
+  }
   if (!isValidCnpj(cnpjNormalizado)) {
     return res.status(422).json({ message: 'O CNPJ deve conter 14 números com dígitos verificadores válidos.' });
   }
@@ -236,8 +239,14 @@ app.post('/api/v1/auth/register/driver', optionalMultipartRaw('7mb'), async (req
   }
 
   const emailNormalizado = email.trim().toLowerCase();
-  const cpfNormalizado = cpf.trim();
+  const cpfNormalizado = normalizeCpf(cpf);
   const cnpjNormalizado = normalizeCnpj(cnpj);
+  if (emailNormalizado.length > 255 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNormalizado)) {
+    return res.status(422).json({ message: 'Informe um e-mail válido.' });
+  }
+  if (!isValidCpf(cpfNormalizado)) {
+    return res.status(422).json({ message: 'O CPF deve conter 11 números com dígitos verificadores válidos.' });
+  }
   if (!isValidCnpj(cnpjNormalizado)) {
     return res.status(422).json({ message: 'O CNPJ deve conter 14 números com dígitos verificadores válidos.' });
   }
