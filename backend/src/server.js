@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { issueCsrfToken, createCsrfProtection } from './middleware/csrfProtection.js';
 import { resolvePrivateStoragePath } from './utils/storagePaths.js';
+import { createApplicationReadiness, findMissingApplicationTables } from './utils/applicationReadiness.js';
 import pool from './config/database.js';
 import session from 'express-session';
 import MySQLStoreFactory from 'express-mysql-session';
@@ -31,6 +32,8 @@ if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET === 'SUBSTITUA_POR
   throw new Error('SESSION_SECRET must be configured before starting the API.');
 }
 const MySQLStore = MySQLStoreFactory(session);
+const readiness = createApplicationReadiness(pool);
+let sessionMiddleware = null;
 if (isProduction) app.set('trust proxy', 1);
 const configuredCorsOrigins = new Set((process.env.CORS_ORIGINS || '')
   .split(',').map((origin) => origin.trim()).filter(Boolean));
@@ -90,22 +93,82 @@ app.use('/api/v1', (req, res, next) => {
 });
 
 // Sessões armazenadas no MySQL
-const sessionStore = new MySQLStore({}, pool);
+function createSessionMiddleware(sessionStore) {
+  return session({
+    name: 'biocargo.sid',
+    secret: process.env.SESSION_SECRET,
+    store: sessionStore,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      httpOnly: true,
+      secure: isProduction || process.env.SESSION_COOKIE_SECURE === 'true',
+      sameSite: cookieSameSite,
+      ...(process.env.SESSION_COOKIE_DOMAIN ? { domain: process.env.SESSION_COOKIE_DOMAIN } : {}),
+      maxAge: 1000 * 60 * 60 * 24
+    }
+  });
+}
 
-app.use(session({
-  name: 'biocargo.sid',
-  secret: process.env.SESSION_SECRET,
-  store: sessionStore,
-  resave: false,
-  saveUninitialized: false,
-  cookie: {
-    httpOnly: true,
-    secure: isProduction || process.env.SESSION_COOKIE_SECURE === 'true',
-    sameSite: cookieSameSite,
-    ...(process.env.SESSION_COOKIE_DOMAIN ? { domain: process.env.SESSION_COOKIE_DOMAIN } : {}),
-    maxAge: 1000 * 60 * 60 * 24
+async function waitForBusinessSchema() {
+  let lastLog = 0;
+  while (true) {
+    try {
+      const missingTables = (await findMissingApplicationTables(pool))
+        .filter((table) => table !== 'sessions');
+      if (missingTables.length === 0) return;
+      if (Date.now() - lastLog >= 15_000) {
+        console.log(`Database is reachable; waiting for ${missingTables.length} business table(s).`);
+        lastLog = Date.now();
+      }
+    } catch {
+      if (Date.now() - lastLog >= 15_000) {
+        console.log('Waiting for the MySQL database to become available.');
+        lastLog = Date.now();
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
-}));
+}
+
+async function initializeApplicationDependencies() {
+  await waitForBusinessSchema();
+
+  while (true) {
+    let store;
+    try {
+      store = new MySQLStore({}, pool);
+      await store.onReady();
+      const missingTables = await findMissingApplicationTables(pool);
+      if (missingTables.length > 0) {
+        throw new Error('The application schema or session table is incomplete.');
+      }
+
+      sessionMiddleware = createSessionMiddleware(store);
+      readiness.setSessionStoreReady(true);
+      await readiness.refresh();
+      if (!readiness.isReady()) throw new Error('Application dependencies are not ready.');
+
+      startInterestExpiryWorker(pool);
+      console.log('MySQL, business schema and session store are ready.');
+      return;
+    } catch (error) {
+      readiness.setSessionStoreReady(false);
+      await store?.close().catch(() => {});
+      console.error('Session store initialization failed; retrying.');
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+  }
+}
+
+app.get('/api/v1/health', readiness.healthHandler);
+app.use('/api/v1', readiness.middleware);
+app.use('/api/v1', (req, res, next) => {
+  if (!sessionMiddleware) {
+    return res.status(503).json({ status: 'STARTING', message: 'API ainda não está pronta.' });
+  }
+  return sessionMiddleware(req, res, next);
+});
 
 app.get('/api/v1/auth/csrf', issueCsrfToken);
 app.use('/api/v1', createCsrfProtection({ allowedOrigins: allowedCorsOrigins }));
@@ -119,8 +182,6 @@ app.use('/api/v1', createDemandRouter(pool));
 app.use('/api/v1', createDeliveryRouter(pool));
 app.use('/api/v1', createDriverPhotoRouter(pool));
 app.use('/api/v1', createAdminRouter(pool));
-startInterestExpiryWorker(pool);
-
 // Cadastro de empresa
 app.post('/api/v1/auth/register/company', registrationLimiter, async (req, res) => {
   const {
@@ -514,37 +575,7 @@ app.post('/api/v1/auth/logout', (req, res) => {
 });
 
 // Verificação da API e conexão com MySQL
-app.get('/api/v1/health', async (req, res) => {
-  try {
-    const requiredTables = [
-      'usuario', 'empresa', 'motorista', 'qualificacao',
-      'veiculo', 'demanda', 'interesse', 'comprovante_entrega', 'sessions'
-    ];
-    const placeholders = requiredTables.map(() => '?').join(',');
-    const [rows] = await pool.execute(
-      `SELECT COUNT(*) AS table_count
-         FROM information_schema.tables
-        WHERE table_schema = DATABASE() AND table_name IN (${placeholders})`,
-      requiredTables
-    );
-    if (Number(rows[0].table_count) !== requiredTables.length) {
-      throw new Error('Application schema is not ready.');
-    }
 
-    res.status(200).json({
-      status: 'OK',
-      message: 'API BioCargo funcionando!',
-      database: 'Conectado'
-    });
-  } catch (error) {
-    console.error('Erro na conexão com MySQL:', error.message);
-
-    res.status(500).json({
-      status: 'ERROR',
-      message: 'API funcionando, mas sem conexão com o banco.'
-    });
-  }
-});
 
 app.use('/api/v1', (req, res) => {
   return res.status(404).json({ message: 'Rota da API não encontrada.' });
@@ -564,4 +595,7 @@ app.use((error, req, res, next) => {
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`BioCargo API listening on port ${PORT}`);
+  void initializeApplicationDependencies().catch((error) => {
+    console.error(`Application dependency initialization failed: ${error.message}`);
+  });
 });
