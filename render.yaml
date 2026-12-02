@@ -1,0 +1,43 @@
+services:
+  - type: web
+    name: biocargo-demo
+    runtime: docker
+    plan: free
+    region: virginia
+    dockerfilePath: ./database/render-mysql/Dockerfile
+    dockerContext: .
+    autoDeployTrigger: "off"
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MYSQL_DATABASE
+        value: biocargo
+      - key: MYSQL_USER
+        value: biocargo_app
+      - key: MYSQL_PASSWORD
+        sync: false
+      - key: MYSQL_ROOT_PASSWORD
+        sync: false
+      - key: SESSION_SECRET
+        sync: false
+      - key: CORS_ORIGINS
+        value: https://bio-cargo-ten.vercel.app
+      - key: SESSION_COOKIE_SAME_SITE
+        value: none
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: UPLOADS_DIR
+        value: /tmp/biocargo-uploads
+      - key: DB_HOST
+        value: 127.0.0.1
+      - key: DB_PORT
+        value: "3306"
+      - key: DB_NAME
+        value: biocargo
+      - key: DB_USER
+        value: biocargo_app
+      - key: DB_CONNECTION_LIMIT
+        value: "5"
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=128

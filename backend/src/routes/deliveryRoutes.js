@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { requireAuthenticatedUser } from '../middleware/authorization.js';
 import { inspectPrivateImage, optionalMultipartRaw, parseMultipartBody, removePrivateFile, storePrivateImage } from '../utils/privateImages.js';
+import { resolvePrivateStoragePath } from '../utils/storagePaths.js';
 
-const DEFAULT_STORAGE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../storage/private/delivery-proofs');
+const DEFAULT_STORAGE = resolvePrivateStoragePath('delivery-proofs', 'DELIVERY_PROOF_STORAGE_DIR');
 
 function isValidDeliveryDate(value) {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
@@ -14,7 +14,7 @@ function isValidDeliveryTime(value) {
   return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
 }
 
-export function createDeliveryRouter(pool, { storageDir = process.env.DELIVERY_PROOF_STORAGE_DIR || DEFAULT_STORAGE } = {}) {
+export function createDeliveryRouter(pool, { storageDir = DEFAULT_STORAGE } = {}) {
   const router = Router();
   const requireDriver = requireAuthenticatedUser(pool, ['MOTORISTA']);
   const requireViewer = requireAuthenticatedUser(pool, ['EMPRESA', 'MOTORISTA', 'ADMIN']);

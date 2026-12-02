@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { requireAuthenticatedUser } from '../middleware/authorization.js';
 import { inspectPrivateImage, optionalMultipartRaw, parseMultipartBody, removePrivateFile, storePrivateImage } from '../utils/privateImages.js';
+import { resolvePrivateStoragePath } from '../utils/storagePaths.js';
 
-const DEFAULT_STORAGE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../storage/private/driver-photos');
+const DEFAULT_STORAGE = resolvePrivateStoragePath('driver-photos', 'DRIVER_PHOTO_STORAGE_DIR');
 const SAFE_FILE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpg|png)$/i;
 
 function sendPrivatePhoto(res, storageDir, filename) {
@@ -17,7 +17,7 @@ function sendPrivatePhoto(res, storageDir, filename) {
   });
 }
 
-export function createDriverPhotoRouter(pool, { storageDir = process.env.DRIVER_PHOTO_STORAGE_DIR || DEFAULT_STORAGE } = {}) {
+export function createDriverPhotoRouter(pool, { storageDir = DEFAULT_STORAGE } = {}) {
   const router = Router();
   const requireDriver = requireAuthenticatedUser(pool, ['MOTORISTA']);
   const requireViewer = requireAuthenticatedUser(pool, ['EMPRESA', 'MOTORISTA', 'ADMIN']);

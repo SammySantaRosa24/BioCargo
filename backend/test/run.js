@@ -10,3 +10,5 @@ import './testUserSeed.test.js';
 import './testAdminSeed.test.js';
 import './brazilianDocuments.test.js';
 import './adminRoutes.test.js';
+import './csrfProtection.test.js';
+import './storagePaths.test.js';

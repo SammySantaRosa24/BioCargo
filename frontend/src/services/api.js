@@ -1,20 +1,52 @@
-const API_BASE_URL = '/api/v1'
+const configuredApiUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '').replace(/\/api\/v1$/, '')
+const API_BASE_URL = `${configuredApiUrl}/api/v1`
+
+export function getApiUrl(path) {
+  return `${configuredApiUrl}${path.startsWith('/') ? path : `/${path}`}`
+}
+
+async function requestApi(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase()
+  const headers = new Headers(options.headers || {})
+  const isMultipart = options.body instanceof FormData
+  if (options.body != null && !isMultipart && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+    const csrfResponse = await fetch(`${API_BASE_URL}/auth/csrf`, {
+      credentials: 'include',
+      cache: 'no-store',
+    })
+    const csrfResult = await csrfResponse.json()
+    if (!csrfResponse.ok || !csrfResult.data?.csrfToken) {
+      throw new Error(csrfResult.message || 'Não foi possível validar a segurança da sessão.')
+    }
+    headers.set('X-CSRF-Token', csrfResult.data.csrfToken)
+  }
+
+  return fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    method,
+    credentials: 'include',
+    headers,
+  })
+}
+
+async function readApiResponse(response) {
+  const result = response.status === 204 ? {} : await response.json()
+  if (!response.ok) throw new Error(result.message || 'Não foi possível concluir a operação.')
+  return result
+}
 
 // Cadastro de empresa
 export async function registerCompany(companyData) {
-  const response = await fetch(`${API_BASE_URL}/auth/register/company`, {
+  const response = await requestApi('/auth/register/company', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
     body: JSON.stringify(companyData),
   })
 
-  const result = await response.json()
-
-  if (!response.ok) {
-    throw new Error(result.message || 'Erro ao realizar cadastro.')
-  }
+  const result = await readApiResponse(response)
 
   return result.data
 }
@@ -32,49 +64,30 @@ export async function registerDriver(driverData) {
       return body
     })()
     : JSON.stringify(driverData)
-  const response = await fetch(`${API_BASE_URL}/auth/register/driver`, {
+  const response = await requestApi('/auth/register/driver', {
     method: 'POST',
-    ...(driverData.fotoPerfil ? {} : { headers: { 'Content-Type': 'application/json' } }),
     body: requestBody,
   })
 
-  const result = await response.json()
-
-  if (!response.ok) {
-    throw new Error(result.message || 'Erro ao realizar cadastro.')
-  }
+  const result = await readApiResponse(response)
 
   return result.data
 }
 
 // Login
 export async function loginUser(credentials) {
-  const response = await fetch(`${API_BASE_URL}/auth/login`, {
+  const response = await requestApi('/auth/login', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    credentials: 'include',
     body: JSON.stringify(credentials),
   })
 
-  const result = await response.json()
-
-  if (!response.ok) {
-    throw new Error(result.message || 'Erro ao realizar login.')
-  }
+  const result = await readApiResponse(response)
 
   return result.data
 }
 
 async function demandRequest(path, options = {}) {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    credentials: 'include',
-    ...options,
-    headers: options.body instanceof FormData
-      ? { ...options.headers }
-      : { 'Content-Type': 'application/json', ...options.headers },
-  })
+  const response = await requestApi(path, options)
   const result = response.status === 204 ? {} : await response.json()
   if (!response.ok) throw new Error(result.message || 'Não foi possível concluir a operação.')
   return result

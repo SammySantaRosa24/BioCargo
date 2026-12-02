@@ -1,7 +1,10 @@
 import 'dotenv/config';
 import express from 'express';
-import path from 'node:path';
 import cors from 'cors';
+import helmet from 'helmet';
+import { rateLimit } from 'express-rate-limit';
+import { issueCsrfToken, createCsrfProtection } from './middleware/csrfProtection.js';
+import { resolvePrivateStoragePath } from './utils/storagePaths.js';
 import pool from './config/database.js';
 import session from 'express-session';
 import MySQLStoreFactory from 'express-mysql-session';
@@ -22,26 +25,69 @@ import { inspectPrivateImage, optionalMultipartRaw, parseMultipartBody, removePr
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const driverPhotoStorageDir = path.resolve(process.env.DRIVER_PHOTO_STORAGE_DIR || './storage/private/driver-photos');
+const isProduction = process.env.NODE_ENV === 'production';
+const driverPhotoStorageDir = resolvePrivateStoragePath('driver-photos', 'DRIVER_PHOTO_STORAGE_DIR');
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET === 'SUBSTITUA_POR_UM_SEGREDO_ALEATORIO_LOCAL') {
   throw new Error('SESSION_SECRET must be configured before starting the API.');
 }
 const MySQLStore = MySQLStoreFactory(session);
-if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
-const configuredCorsOrigins = new Set(
-  (process.env.CORS_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean)
-);
+if (isProduction) app.set('trust proxy', 1);
+const configuredCorsOrigins = new Set((process.env.CORS_ORIGINS || '')
+  .split(',').map((origin) => origin.trim()).filter(Boolean));
+const localCorsOrigins = new Set(['http://localhost:5173', 'http://127.0.0.1:5173']);
+const allowedCorsOrigins = isProduction
+  ? configuredCorsOrigins
+  : new Set([...localCorsOrigins, ...configuredCorsOrigins]);
+if (isProduction && allowedCorsOrigins.size === 0) {
+  throw new Error('CORS_ORIGINS must contain at least one exact frontend origin in production.');
+}
+for (const origin of allowedCorsOrigins) {
+  let parsedOrigin;
+  try { parsedOrigin = new URL(origin); }
+  catch { throw new Error(`Invalid origin in CORS_ORIGINS: ${origin}`); }
+  if (parsedOrigin.origin !== origin || parsedOrigin.username || parsedOrigin.password) {
+    throw new Error(`CORS_ORIGINS entries must be exact origins without paths: ${origin}`);
+  }
+}
+const cookieSameSite = (process.env.SESSION_COOKIE_SAME_SITE || (isProduction ? 'none' : 'lax')).toLowerCase();
+if (!['lax', 'strict', 'none'].includes(cookieSameSite)) {
+  throw new Error('SESSION_COOKIE_SAME_SITE must be lax, strict, or none.');
+}
+if (cookieSameSite === 'none' && !isProduction && process.env.SESSION_COOKIE_SECURE !== 'true') {
+  throw new Error('SameSite=None requires a secure cookie; use HTTPS or select Lax for local development.');
+}
 
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Muitas tentativas de login. Tente novamente em alguns minutos.' }
+});
+const registrationLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: 5,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { message: 'Muitas tentativas de cadastro. Tente novamente mais tarde.' }
+});
+
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
 app.use(express.json());
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || configuredCorsOrigins.has(origin)) return callback(null, origin || false);
+    if (origin && allowedCorsOrigins.has(origin)) return callback(null, origin);
     return callback(null, false);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PATCH', 'PUT', 'OPTIONS'],
-  allowedHeaders: ['Content-Type']
+  allowedHeaders: ['Content-Type', 'X-CSRF-Token']
 }));
+app.use('/api/v1', (req, res, next) => {
+  const origin = req.get('Origin');
+  if (origin && !allowedCorsOrigins.has(origin)) return res.status(403).json({ message: 'Origem não permitida.' });
+  return next();
+});
 
 // Sessões armazenadas no MySQL
 const sessionStore = new MySQLStore({}, pool);
@@ -54,11 +100,15 @@ app.use(session({
   saveUninitialized: false,
   cookie: {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    secure: isProduction || process.env.SESSION_COOKIE_SECURE === 'true',
+    sameSite: cookieSameSite,
+    ...(process.env.SESSION_COOKIE_DOMAIN ? { domain: process.env.SESSION_COOKIE_DOMAIN } : {}),
     maxAge: 1000 * 60 * 60 * 24
   }
 }));
+
+app.get('/api/v1/auth/csrf', issueCsrfToken);
+app.use('/api/v1', createCsrfProtection({ allowedOrigins: allowedCorsOrigins }));
 
 app.use('/api/v1', createProfileRouter(pool));
 app.use('/api/v1', createVehicleRouter(pool));
@@ -72,7 +122,7 @@ app.use('/api/v1', createAdminRouter(pool));
 startInterestExpiryWorker(pool);
 
 // Cadastro de empresa
-app.post('/api/v1/auth/register/company', async (req, res) => {
+app.post('/api/v1/auth/register/company', registrationLimiter, async (req, res) => {
   const {
     razaoSocial,
     nomeFantasia,
@@ -183,7 +233,7 @@ app.post('/api/v1/auth/register/company', async (req, res) => {
 });
 
 // Cadastro de motorista PJ
-app.post('/api/v1/auth/register/driver', optionalMultipartRaw('7mb'), async (req, res) => {
+app.post('/api/v1/auth/register/driver', registrationLimiter, optionalMultipartRaw('7mb'), async (req, res) => {
   let requestBody = req.body;
   let profilePhoto = null;
   if (Buffer.isBuffer(requestBody)) {
@@ -348,7 +398,7 @@ app.post('/api/v1/auth/register/driver', optionalMultipartRaw('7mb'), async (req
 });
 
 // Login
-app.post('/api/v1/auth/login', async (req, res) => {
+app.post('/api/v1/auth/login', loginLimiter, async (req, res) => {
   const { email, senha } = req.body;
 
   if (
@@ -466,7 +516,20 @@ app.post('/api/v1/auth/logout', (req, res) => {
 // Verificação da API e conexão com MySQL
 app.get('/api/v1/health', async (req, res) => {
   try {
-    await pool.query('SELECT 1');
+    const requiredTables = [
+      'usuario', 'empresa', 'motorista', 'qualificacao',
+      'veiculo', 'demanda', 'interesse', 'comprovante_entrega', 'sessions'
+    ];
+    const placeholders = requiredTables.map(() => '?').join(',');
+    const [rows] = await pool.execute(
+      `SELECT COUNT(*) AS table_count
+         FROM information_schema.tables
+        WHERE table_schema = DATABASE() AND table_name IN (${placeholders})`,
+      requiredTables
+    );
+    if (Number(rows[0].table_count) !== requiredTables.length) {
+      throw new Error('Application schema is not ready.');
+    }
 
     res.status(200).json({
       status: 'OK',
@@ -499,6 +562,6 @@ app.use((error, req, res, next) => {
   return res.status(500).json({ message: 'Não foi possível processar a requisição.' });
 });
 
-app.listen(PORT, () => {
-  console.log(`BioCargo API rodando em http://localhost:${PORT}`);
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`BioCargo API listening on port ${PORT}`);
 });
