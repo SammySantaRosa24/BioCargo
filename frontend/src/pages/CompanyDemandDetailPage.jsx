@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import DemandForm from '../components/company/DemandForm.jsx'
 import DemandStatus from '../components/company/DemandStatus.jsx'
 import { formatDemandDate } from '../components/company/demandFormat.js'
+import { mutateAndRefresh } from '../utils/refreshAfterMutation.js'
 import {
   cancelCompanyDemand, getApiUrl, getCompanyDemand, listDemandInterests,
   respondToDemandInterest, updateCompanyDemand, updateCompanyDemandStatus,
@@ -41,8 +42,7 @@ function CompanyDemandDetailPage() {
     setBusy(true)
     setError('')
     try {
-      await action()
-      await load()
+      await mutateAndRefresh(action, load)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -63,7 +63,6 @@ function CompanyDemandDetailPage() {
   }
 
   const possibleStatuses = {
-    ABERTA: [['EM_NEGOCIACAO', 'Marcar em negociação']],
     EM_NEGOCIACAO: [['EM_ANDAMENTO', 'Marcar em andamento']],
   }
 

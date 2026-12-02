@@ -85,6 +85,10 @@
 .interest-card__actions button { padding: 8px 11px; border: 1px solid #cddbd0; border-radius: 3px; color: var(--green); background: #fff; font-size: 10px; font-weight: 700; cursor: pointer; }
 .interest-card__actions button:hover { background: #f3f7f1; }
 .driver-service-card { display: grid; gap: 16px; }
+.driver-service-statuses { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.driver-service-statuses > span { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10px; }
+.driver-rejected-proposal-card .demand-list-card__top { flex-wrap: wrap; }
+.driver-rejected-proposal-card__status { margin: 0; color: var(--muted); font-size: 11px; }
 .driver-service-details { padding: 12px 14px; border: 1px solid #e2e9e2; border-radius: 4px; color: #52645a; background: #fbfcfa; font-size: 11px; line-height: 1.7; }
 .driver-service-details summary { color: var(--green); font-weight: 700; cursor: pointer; }
 .driver-service-details p { margin: 9px 0 0; white-space: pre-wrap; }
@@ -149,6 +153,8 @@
   .dashboard-metric { min-height: 94px; padding: 14px; }
   .dashboard-metric strong { font-size: 25px; }
   .demand-list-card { padding: 15px; }
+  .driver-service-card .demand-list-card__top { flex-wrap: wrap; }
+  .driver-service-statuses { justify-content: flex-start; }
   .demand-list-card__details { grid-template-columns: 1fr 1fr; gap: 12px; }
   .demand-form { padding: 17px; }
   .demand-form__grid, .demand-detail-grid { grid-template-columns: 1fr; }

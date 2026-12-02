@@ -15,7 +15,7 @@ function CompanyDemandCreatePage() {
       <div className="dashboard-page-heading dashboard-page-heading--stacked">
         <div><Link className="dashboard-back" to="/empresa">← Voltar ao painel</Link><span className="dashboard-eyebrow">NOVA PUBLICAÇÃO</span><h1>Publicar demanda</h1><p>Informe os dados do transporte para encontrar um prestador adequado.</p></div>
       </div>
-      <DemandForm submitLabel="Publicar demanda" onSubmit={handleCreate} />
+      <DemandForm submitLabel="Publicar demanda" onSubmit={handleCreate} preventPastTransportDate />
     </div>
   )
 }

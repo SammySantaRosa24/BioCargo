@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom'
 import { completeDriverService, getApiUrl, getDriverProfile, getDriverServiceSummary, listDriverDemands, listDriverServices, submitDriverInterest } from '../services/api.js'
 import DemandStatus from '../components/company/DemandStatus.jsx'
 import { formatDemandDate } from '../components/company/demandFormat.js'
+import { isDriverServiceInProgress, shouldShowInterestButton } from '../components/driver/driverDemandState.js'
+import { mutateAndRefresh } from '../utils/refreshAfterMutation.js'
 
 const money = (value) => Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
 
@@ -34,17 +36,16 @@ function ServiceCard({ service, onRefresh }) {
     const body = formData
     body.set('comprovante', file)
     try {
-      await completeDriverService(service.demandaId, body)
+      await mutateAndRefresh(() => completeDriverService(service.demandaId, body), onRefresh)
       setMessage('Serviço finalizado com sucesso.')
       setShowForm(false); setFile(null)
-      await onRefresh()
     } catch (e) { setMessage(e.message) }
     finally { setBusy(false) }
   }
 
-  const isRunning = service.interesseStatus === 'ACEITO' && service.statusDemanda === 'EM_ANDAMENTO'
+  const isRunning = isDriverServiceInProgress(service)
   return <article className="demand-list-card driver-service-card">
-    <div className="demand-list-card__top"><div><span className="demand-list-card__id">DEMANDA #{service.demandaId || service.id}</span><h3>{service.titulo}</h3></div><DemandStatus status={service.statusDemanda || service.interesseStatus} /></div>
+    <div className="demand-list-card__top"><div><span className="demand-list-card__id">DEMANDA #{service.demandaId || service.id}</span><h3>{service.titulo}</h3></div><div className="driver-service-statuses"><span>Proposta: <DemandStatus status={service.interesseStatus} /></span><span>Serviço: <DemandStatus status={service.statusDemanda} /></span></div></div>
     <div className="demand-list-card__details">
       <span><b>Empresa</b>{service.empresaNome || 'Empresa contratante'}</span><span><b>Origem</b>{service.origemCidade}</span><span><b>Destino</b>{service.destinoCidade}</span>
       <span><b>Data</b>{formatDemandDate(service.dataTransporte)}</span><span><b>Valor</b>{money(service.valorOferecido)}</span><span><b>Tipo / porte</b>{service.tipoTransporte} · {service.porte?.toLowerCase()}</span>
@@ -83,8 +84,24 @@ function OpportunityCard({ demand, onRefresh }) {
     <div className="demand-list-card__top"><div><span className="demand-list-card__id">DEMANDA #{demand.id}</span><h3>{demand.titulo}</h3></div><DemandStatus status={demand.status} /></div>
     <div className="demand-list-card__details"><span><b>Origem</b>{demand.origemCidade}</span><span><b>Destino</b>{demand.destinoCidade}</span><span><b>Data</b>{formatDemandDate(demand.dataTransporte)} · {demand.periodoRetirada || 'horário a combinar'}</span><span><b>Tipo / porte</b>{demand.tipoTransporte} · {demand.porte?.toLowerCase()}</span><span><b>Valor oferecido</b>{money(demand.valorOferecido)}</span><span><b>Empresa</b>{demand.empresaNome || 'Empresa contratante'}</span></div>
     <details className="driver-service-details"><summary>Detalhes e requisitos</summary><p>{demand.descricao}</p>{demand.requisitos && <p>{demand.requisitos}</p>}</details>
-    {['PENDENTE', 'ACEITO'].includes(demand.meuInteresse) ? <p>Manifestação: <DemandStatus status={demand.meuInteresse} /></p> : <button type="button" className="dashboard-button" onClick={apply} disabled={busy}>{busy ? 'Enviando...' : 'Tenho interesse'}</button>}
+    {shouldShowInterestButton(demand.meuInteresse) ? <button type="button" className="dashboard-button" onClick={apply} disabled={busy}>{busy ? 'Enviando...' : 'Tenho interesse'}</button> : <p>Minha proposta: <DemandStatus status={demand.meuInteresse} /></p>}
     {error && <p className="dashboard-alert" role="alert">{error}</p>}
+  </article>
+}
+
+function RefusedProposalCard({ proposal }) {
+  return <article className="demand-list-card driver-rejected-proposal-card">
+    <div className="demand-list-card__top">
+      <div><span className="demand-list-card__id">DEMANDA #{proposal.demandaId}</span><h3>{proposal.titulo}</h3></div>
+      <span>Demanda: <DemandStatus status={proposal.statusDemanda} /></span>
+    </div>
+    <div className="demand-list-card__details">
+      <span><b>Origem</b>{proposal.origemCidade}</span>
+      <span><b>Destino</b>{proposal.destinoCidade}</span>
+      <span><b>Data</b>{formatDemandDate(proposal.dataTransporte)}</span>
+      <span><b>Empresa</b>{proposal.empresaNome || 'Empresa contratante'}</span>
+    </div>
+    <p className="driver-rejected-proposal-card__status">Sua proposta: <DemandStatus status={proposal.interesseStatus} /></p>
   </article>
 }
 
@@ -93,6 +110,7 @@ export default function DriverDashboardPage() {
   const [opportunities, setOpportunities] = useState([])
   const [active, setActive] = useState([])
   const [history, setHistory] = useState([])
+  const [refused, setRefused] = useState([])
   const [profile, setProfile] = useState(null)
   const [photoFailed, setPhotoFailed] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -100,10 +118,10 @@ export default function DriverDashboardPage() {
   const load = useCallback(async () => {
     setError('')
     try {
-      const [metrics, available, services, past, ownProfile] = await Promise.all([
-        getDriverServiceSummary(), listDriverDemands({ page: 1, limit: 100 }), listDriverServices('ativas'), listDriverServices('historico'), getDriverProfile(),
+      const [metrics, available, services, past, refusedProposals, ownProfile] = await Promise.all([
+        getDriverServiceSummary(), listDriverDemands({ page: 1, limit: 100 }), listDriverServices('ativas'), listDriverServices('historico'), listDriverServices('recusadas'), getDriverProfile(),
       ])
-      setSummary(metrics); setOpportunities(available.data); setActive(services); setHistory(past); setProfile(ownProfile); setPhotoFailed(false)
+      setSummary(metrics); setOpportunities(available.data); setActive(services); setHistory(past); setRefused(refusedProposals); setProfile(ownProfile); setPhotoFailed(false)
     } catch (e) { setError(e.message) }
     finally { setLoading(false) }
   }, [])
@@ -126,6 +144,7 @@ export default function DriverDashboardPage() {
       <section id="oportunidades" className="dashboard-section"><div className="dashboard-section__heading"><div><h2>Oportunidades</h2><span>{opportunities.length} demandas disponíveis</span></div></div>{opportunities.length ? <div className="demand-list">{opportunities.map((d) => <OpportunityCard key={d.id} demand={d} onRefresh={load} />)}</div> : <div className="dashboard-empty">Não há demandas disponíveis neste momento.</div>}</section>
       <section id="meus-servicos" className="dashboard-section"><div className="dashboard-section__heading"><div><h2>Meus serviços</h2><span>Interesses enviados e operações em andamento</span></div></div>{active.length ? <div className="demand-list">{active.map((s) => <ServiceCard key={s.interesseId} service={s} onRefresh={load} />)}</div> : <div className="dashboard-empty">Você ainda não tem serviços ativos.</div>}</section>
       <section id="historico" className="dashboard-section"><div className="dashboard-section__heading"><div><h2>Histórico</h2><span>Serviços finalizados ou cancelados</span></div></div>{history.length ? <div className="demand-list">{history.map((s) => <ServiceCard key={s.interesseId} service={s} onRefresh={load} />)}</div> : <div className="dashboard-empty">Seu histórico aparecerá aqui.</div>}</section>
+      <section id="propostas-recusadas" className="dashboard-section"><div className="dashboard-section__heading"><div><h2>Propostas recusadas</h2><span>Manifestações encerradas sem contratação</span></div></div>{refused.length ? <div className="demand-list">{refused.map((proposal) => <RefusedProposalCard key={proposal.interesseId} proposal={proposal} />)}</div> : <div className="dashboard-empty">Você não tem propostas recusadas.</div>}</section>
     </>}
   </div>
 }
