@@ -16,6 +16,7 @@ import { createQualificationRouter } from './routes/qualificationRoutes.js';
 import { createSearchRouter } from './routes/searchRoutes.js';
 import { createInterestRouter, startInterestExpiryWorker } from './routes/interestRoutes.js';
 import { createAdminRouter } from './routes/adminRoutes.js';
+import { createAdminDemoRouter } from './routes/adminDemoRoutes.js';
 import { createDemandRouter } from './routes/demandRoutes.js';
 import { createDeliveryRouter } from './routes/deliveryRoutes.js';
 import { createDriverPhotoRouter } from './routes/driverPhotoRoutes.js';
@@ -182,6 +183,7 @@ app.use('/api/v1', createDemandRouter(pool));
 app.use('/api/v1', createDeliveryRouter(pool));
 app.use('/api/v1', createDriverPhotoRouter(pool));
 app.use('/api/v1', createAdminRouter(pool));
+app.use('/api/v1', createAdminDemoRouter(pool));
 // Cadastro de empresa
 app.post('/api/v1/auth/register/company', registrationLimiter, async (req, res) => {
   const {
