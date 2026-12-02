@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { completeDriverService, getDriverProfile, getDriverServiceSummary, listDriverDemands, listDriverServices, submitDriverInterest } from '../services/api.js'
+import { completeDriverService, getApiUrl, getDriverProfile, getDriverServiceSummary, listDriverDemands, listDriverServices, submitDriverInterest } from '../services/api.js'
 import DemandStatus from '../components/company/DemandStatus.jsx'
 import { formatDemandDate } from '../components/company/demandFormat.js'
 
@@ -65,7 +65,7 @@ function ServiceCard({ service, onRefresh }) {
       {message && <p role="status" className="dashboard-alert">{message}</p>}
       <button className="dashboard-button" type="submit" disabled={busy}>{busy ? 'Enviando...' : 'Registrar conclusão'}</button>
     </form>}
-    {service.comprovanteId && <div className="driver-proof-record"><b>Entrega recebida por:</b> {service.nomeRecebedor} · {formatDemandDate(service.dataEntrega)} às {service.horarioEntrega}<br /><span>{service.observacoes}<br /></span><a href={`/api/v1/demands/${service.demandaId}/proof`} target="_blank" rel="noreferrer">Consultar comprovante</a></div>}
+    {service.comprovanteId && <div className="driver-proof-record"><b>Entrega recebida por:</b> {service.nomeRecebedor} · {formatDemandDate(service.dataEntrega)} às {service.horarioEntrega}<br /><span>{service.observacoes}<br /></span><a href={getApiUrl(`/api/v1/demands/${service.demandaId}/proof`)} target="_blank" rel="noreferrer">Consultar comprovante</a></div>}
     {message && !showForm && <p role="status">{message}</p>}
   </article>
 }
@@ -118,7 +118,7 @@ export default function DriverDashboardPage() {
       <div className="dashboard-metrics">{cards.map(([key, label]) => <article className="dashboard-metric" key={key}><span>{label}</span><strong>{summary?.[key] || 0}</strong></article>)}</div>
       {profile && <section className="driver-identity-card">
         <div className="driver-identity-avatar">
-          {profile.fotoDisponivel && !photoFailed ? <img src={`/api/v1/drivers/me/photo?v=${encodeURIComponent(profile.id)}`} alt={`Foto de ${profile.nome}`} onError={() => setPhotoFailed(true)} /> : <span>{profile.nome.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span>}
+          {profile.fotoDisponivel && !photoFailed ? <img src={getApiUrl(`/api/v1/drivers/me/photo?v=${encodeURIComponent(profile.id)}`)} alt={`Foto de ${profile.nome}`} onError={() => setPhotoFailed(true)} /> : <span>{profile.nome.split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase()}</span>}
         </div>
         <div><span className="dashboard-eyebrow">PERFIL DO MOTORISTA</span><h2>{profile.nome}</h2></div>
         <Link className="dashboard-button dashboard-button--secondary" to="/motorista/perfil">Editar perfil</Link>

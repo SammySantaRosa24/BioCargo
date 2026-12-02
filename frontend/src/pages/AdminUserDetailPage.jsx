@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { getAdminUser } from '../services/api.js'
+import { getAdminUser, getApiUrl } from '../services/api.js'
 
 export default function AdminUserDetailPage() {
   const { id } = useParams()
@@ -19,6 +19,6 @@ export default function AdminUserDetailPage() {
       <div><dt>E-mail</dt><dd>{account.email}</dd></div><div><dt>Tipo</dt><dd>{account.tipoUsuario}</dd></div><div><dt>Situação</dt><dd>{account.ativo ? 'Ativo' : 'Inativo'}</dd></div><div><dt>Cadastrado em</dt><dd>{account.dataCadastro ? new Date(account.dataCadastro).toLocaleString('pt-BR') : '—'}</dd></div>
       {account.razaoSocial && <div><dt>Razão social</dt><dd>{account.razaoSocial}</dd></div>}{account.nomeFantasia && <div><dt>Nome fantasia</dt><dd>{account.nomeFantasia}</dd></div>}
       {account.cnpj && <div><dt>CNPJ</dt><dd>{account.cnpj}</dd></div>}{account.cpf && <div><dt>CPF</dt><dd>{account.cpf}</dd></div>}{account.telefone && <div><dt>Telefone</dt><dd>{account.telefone}</dd></div>}
-    </dl>{account.motoristaId && <img className="admin-user-photo" src={`/api/v1/drivers/${account.motoristaId}/photo`} alt={`Foto de ${account.nome}`} onError={(e) => { e.currentTarget.hidden = true }} />}</section>
+    </dl>{account.motoristaId && <img className="admin-user-photo" src={getApiUrl(`/api/v1/drivers/${account.motoristaId}/photo`)} alt={`Foto de ${account.nome}`} onError={(e) => { e.currentTarget.hidden = true }} />}</section>
   </div>
 }

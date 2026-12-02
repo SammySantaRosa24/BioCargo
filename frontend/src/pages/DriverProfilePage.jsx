@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { getDriverProfile, updateDriverProfile, uploadDriverPhoto } from '../services/api.js'
+import { getApiUrl, getDriverProfile, updateDriverProfile, uploadDriverPhoto } from '../services/api.js'
 
 export default function DriverProfilePage() {
   const [profile, setProfile] = useState(null)
@@ -50,7 +50,7 @@ export default function DriverProfilePage() {
   if (loading) return <div className="dashboard-state">Carregando perfil...</div>
   if (!profile) return <div className="dashboard-content"><div className="dashboard-alert" role="alert">{error || 'Perfil não encontrado.'}</div></div>
 
-  const imageSrc = preview || (profile.fotoDisponivel ? `/api/v1/drivers/me/photo?v=${encodeURIComponent(profile.id)}` : '')
+  const imageSrc = preview || (profile.fotoDisponivel ? getApiUrl(`/api/v1/drivers/me/photo?v=${encodeURIComponent(profile.id)}`) : '')
   return <div className="dashboard-content">
     <div className="dashboard-page-heading dashboard-page-heading--stacked">
       <div><Link className="dashboard-back" to="/motorista">← Voltar ao painel</Link><span className="dashboard-eyebrow">PERFIL DO MOTORISTA</span><h1>Seus dados</h1></div>
