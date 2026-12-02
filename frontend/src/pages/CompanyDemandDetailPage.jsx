@@ -3,8 +3,9 @@ import { Link, useParams } from 'react-router-dom'
 import DemandForm from '../components/company/DemandForm.jsx'
 import DemandStatus from '../components/company/DemandStatus.jsx'
 import { formatDemandDate } from '../components/company/demandFormat.js'
+import { mutateAndRefresh } from '../utils/refreshAfterMutation.js'
 import {
-  cancelCompanyDemand, getCompanyDemand, listDemandInterests,
+  cancelCompanyDemand, getApiUrl, getCompanyDemand, listDemandInterests,
   respondToDemandInterest, updateCompanyDemand, updateCompanyDemandStatus,
 } from '../services/api.js'
 
@@ -41,8 +42,7 @@ function CompanyDemandDetailPage() {
     setBusy(true)
     setError('')
     try {
-      await action()
-      await load()
+      await mutateAndRefresh(action, load)
     } catch (requestError) {
       setError(requestError.message)
     } finally {
@@ -63,7 +63,6 @@ function CompanyDemandDetailPage() {
   }
 
   const possibleStatuses = {
-    ABERTA: [['EM_NEGOCIACAO', 'Marcar em negociação']],
     EM_NEGOCIACAO: [['EM_ANDAMENTO', 'Marcar em andamento']],
   }
 
@@ -117,7 +116,7 @@ function CompanyDemandDetailPage() {
           <div><dt>Observações do motorista</dt><dd>{demand.observacoesEntrega}</dd></div>
           <div><dt>Comprovante enviado</dt><dd>{new Date(demand.comprovanteEnviadoEm).toLocaleString('pt-BR')}</dd></div>
         </dl>
-        <a className="dashboard-button" href={`/api/v1/demands/${demand.id}/proof`} target="_blank" rel="noreferrer">Visualizar imagem do comprovante</a>
+        <a className="dashboard-button" href={getApiUrl(`/api/v1/demands/${demand.id}/proof`)} target="_blank" rel="noreferrer">Visualizar imagem do comprovante</a>
       </section>}
 
       <section className="dashboard-section">

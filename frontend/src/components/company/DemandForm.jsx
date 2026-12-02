@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { getPastDemandDateError, getTodayInSaoPaulo, PAST_DEMAND_DATE_MESSAGE } from './demandDate.js'
 
 const initialForm = {
   titulo: '', descricao: '', porte: '', tipoTransporte: '',
@@ -7,17 +8,35 @@ const initialForm = {
   dataTransporte: '', periodoRetirada: '', valorOferecido: '', requisitos: '',
 }
 
-function DemandForm({ initialData = initialForm, submitLabel, onSubmit, onCancel }) {
+function DemandForm({ initialData = initialForm, submitLabel, onSubmit, onCancel, preventPastTransportDate = false }) {
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const minimumTransportDate = preventPastTransportDate ? getTodayInSaoPaulo() : undefined
+
+  function handleInvalid(event) {
+    if (!preventPastTransportDate || event.target.name !== 'dataTransporte') return
+    setError(getPastDemandDateError(event.target.value, getTodayInSaoPaulo()))
+  }
+
+  function handleTransportDateChange(event) {
+    const validationError = getPastDemandDateError(event.target.value, getTodayInSaoPaulo())
+    setError((currentError) => currentError === PAST_DEMAND_DATE_MESSAGE ? validationError : currentError || validationError)
+  }
 
   async function handleSubmit(event) {
     event.preventDefault()
     setError('')
-    setSubmitting(true)
     const fields = new FormData(event.currentTarget)
     const demand = Object.fromEntries(fields.entries())
+    const dateError = preventPastTransportDate
+      ? getPastDemandDateError(demand.dataTransporte, getTodayInSaoPaulo())
+      : ''
+    if (dateError) {
+      setError(dateError)
+      return
+    }
     demand.valorOferecido = Number(demand.valorOferecido)
+    setSubmitting(true)
     try {
       await onSubmit(demand)
     } catch (requestError) {
@@ -27,13 +46,13 @@ function DemandForm({ initialData = initialForm, submitLabel, onSubmit, onCancel
     }
   }
 
-  function field(name, label, { required = true, type = 'text', maxLength, min, step, placeholder } = {}) {
+  function field(name, label, { required = true, type = 'text', maxLength, min, step, placeholder, onChange } = {}) {
     return (
       <label className="demand-field" key={name}>
         <span>{label}{required ? ' *' : ' (opcional)'}</span>
         <input
           name={name} type={type} required={required} maxLength={maxLength}
-          min={min} step={step} placeholder={placeholder}
+          min={min} step={step} placeholder={placeholder} onChange={onChange}
           defaultValue={initialData[name] ?? ''}
         />
       </label>
@@ -41,7 +60,7 @@ function DemandForm({ initialData = initialForm, submitLabel, onSubmit, onCancel
   }
 
   return (
-    <form className="demand-form" onSubmit={handleSubmit}>
+    <form className="demand-form" onSubmit={handleSubmit} onInvalid={handleInvalid}>
       <div className="demand-form__section">
         <h2>Sobre o transporte</h2>
         <div className="demand-form__grid">
@@ -82,7 +101,11 @@ function DemandForm({ initialData = initialForm, submitLabel, onSubmit, onCancel
       <div className="demand-form__section">
         <h2>Data, período e valor</h2>
         <div className="demand-form__grid">
-          {field('dataTransporte', 'Data do transporte', { type: 'date' })}
+          {field('dataTransporte', 'Data do transporte', {
+            type: 'date',
+            min: minimumTransportDate,
+            onChange: preventPastTransportDate ? handleTransportDateChange : undefined,
+          })}
           {field('periodoRetirada', 'Horário ou período de retirada', { required: false, maxLength: 100, placeholder: 'Ex.: entre 8h e 10h' })}
           {field('valorOferecido', 'Valor oferecido (R$)', { type: 'number', min: '0.01', step: '0.01', placeholder: '0,00' })}
           <label className="demand-field demand-field--full">

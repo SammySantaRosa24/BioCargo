@@ -1,14 +1,49 @@
-const configuredApiUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '').replace(/\/api\/v1$/, '')
-const API_BASE_URL = `${configuredApiUrl}/api/v1`
+const configuredApiUrl = (import.meta.env.VITE_API_URL || '')
+  .trim()
+  .replace(/\/+$/, '')
+  .replace(/\/api\/v1$/, '')
+const API_PREFIX = '/api/v1'
+const API_BASE_URL = `${configuredApiUrl}${API_PREFIX}`
 
 export function getApiUrl(path) {
   return `${configuredApiUrl}${path.startsWith('/') ? path : `/${path}`}`
 }
 
+async function readApiResponse(response) {
+  if (response.status === 204) return {}
+
+  let bodyText
+  try {
+    bodyText = await response.text()
+  } catch {
+    throw new Error(`Não foi possível ler a resposta da API (HTTP ${response.status}).`)
+  }
+
+  let result = {}
+  if (bodyText.trim()) {
+    try {
+      result = JSON.parse(bodyText)
+    } catch {
+      if (!response.ok) {
+        throw new Error(`A API retornou HTTP ${response.status} com uma resposta não JSON.`)
+      }
+      throw new Error(`A API retornou uma resposta inválida (HTTP ${response.status}).`)
+    }
+  }
+
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    throw new Error(`A API retornou uma resposta inválida (HTTP ${response.status}).`)
+  }
+  if (!response.ok) {
+    throw new Error(result.message || `Não foi possível concluir a operação (HTTP ${response.status}).`)
+  }
+  return result
+}
+
 async function requestApi(path, options = {}) {
   const method = (options.method || 'GET').toUpperCase()
   const headers = new Headers(options.headers || {})
-  const isMultipart = options.body instanceof FormData
+  const isMultipart = typeof FormData !== 'undefined' && options.body instanceof FormData
   if (options.body != null && !isMultipart && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
@@ -18,9 +53,9 @@ async function requestApi(path, options = {}) {
       credentials: 'include',
       cache: 'no-store',
     })
-    const csrfResult = await csrfResponse.json()
-    if (!csrfResponse.ok || !csrfResult.data?.csrfToken) {
-      throw new Error(csrfResult.message || 'Não foi possível validar a segurança da sessão.')
+    const csrfResult = await readApiResponse(csrfResponse)
+    if (typeof csrfResult.data?.csrfToken !== 'string' || !csrfResult.data.csrfToken) {
+      throw new Error('A API não forneceu um token CSRF válido.')
     }
     headers.set('X-CSRF-Token', csrfResult.data.csrfToken)
   }
@@ -33,21 +68,13 @@ async function requestApi(path, options = {}) {
   })
 }
 
-async function readApiResponse(response) {
-  const result = response.status === 204 ? {} : await response.json()
-  if (!response.ok) throw new Error(result.message || 'Não foi possível concluir a operação.')
-  return result
-}
-
 // Cadastro de empresa
 export async function registerCompany(companyData) {
   const response = await requestApi('/auth/register/company', {
     method: 'POST',
     body: JSON.stringify(companyData),
   })
-
   const result = await readApiResponse(response)
-
   return result.data
 }
 
@@ -68,9 +95,7 @@ export async function registerDriver(driverData) {
     method: 'POST',
     body: requestBody,
   })
-
   const result = await readApiResponse(response)
-
   return result.data
 }
 
@@ -80,19 +105,14 @@ export async function loginUser(credentials) {
     method: 'POST',
     body: JSON.stringify(credentials),
   })
-
   const result = await readApiResponse(response)
-
   return result.data
 }
 
 async function demandRequest(path, options = {}) {
   const response = await requestApi(path, options)
-  const result = response.status === 204 ? {} : await response.json()
-  if (!response.ok) throw new Error(result.message || 'Não foi possível concluir a operação.')
-  return result
+  return readApiResponse(response)
 }
-
 export async function getCurrentUser() {
   return (await demandRequest('/auth/me')).data.usuario
 }
