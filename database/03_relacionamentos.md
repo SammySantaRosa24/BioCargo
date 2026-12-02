@@ -1,201 +1,191 @@
 # Relacionamentos do banco de dados — BioCargo
 
-Este documento descreve os relacionamentos declarados em [`01_schema.sql`](./01_schema.sql), em conjunto com as regras aprovadas registradas no projeto. As cardinalidades indicam o que o esquema permite; quando uma regra de negócio é mais restritiva, isso é identificado como responsabilidade do backend.
+Este documento descreve as entidades e restrições estruturais declaradas em [`01_schema.sql`](./01_schema.sql). Cardinalidades abaixo derivam das FKs, nulabilidade e índices `UNIQUE` do schema; regras adicionais verificadas pelos handlers são separadas na seção 5. O dicionário de colunas está em [`02_dicionario_dados.md`](./02_dicionario_dados.md).
 
-## 1. Visão geral dos relacionamentos
+## 1. Entidades
 
-O banco possui seis tabelas:
+O schema principal define oito entidades de negócio: `usuario`, `empresa`, `motorista`, `qualificacao`, `veiculo`, `demanda`, `interesse` e `comprovante_entrega`. A biblioteca de sessões do backend mantém ainda a tabela operacional `sessions`, fora do schema principal e do modelo de negócio; ela não participa do diagrama ER abaixo.
 
-| Tabela | Função |
-|---|---|
-| `usuario` | Guarda as credenciais, o tipo de usuário, o status e a data de cadastro. O tipo pode ser `EMPRESA`, `MOTORISTA` ou `ADMIN`. |
-| `empresa` | Guarda os dados da empresa e referencia um usuário. |
-| `motorista` | Guarda os dados do motorista PJ e referencia um usuário. |
-| `qualificacao` | Guarda qualificações vinculadas a motoristas. |
-| `veiculo` | Guarda veículos vinculados a motoristas. |
-| `interesse` | Registra uma relação entre empresa e motorista e pode referenciar um veículo. |
-
-As tabelas `empresa` e `motorista` se vinculam a `usuario`. Qualificações e veículos se vinculam a `motorista`. Cada interesse referencia uma empresa e um motorista, e pode também referenciar um veículo. O SQL declara chaves estrangeiras para esses vínculos.
+Cada tabela de negócio tem `id INT AUTO_INCREMENT PRIMARY KEY`. As FKs apontam para a PK `id` da entidade referenciada. Os nomes de constraints e campos completos constam em `01_schema.sql` e `02_dicionario_dados.md`.
 
 ## 2. Relacionamentos e cardinalidades
 
-As cardinalidades abaixo descrevem as FKs e restrições existentes no SQL. A cardinalidade permitida pelo esquema pode ser mais ampla que uma regra de negócio validada pelo backend.
+### `usuario` — `empresa`
 
-### `usuario` → `empresa`
+- FK: `empresa.usuario_id` → `usuario.id` (`fk_empresa_usuario`).
+- `empresa.usuario_id` é `NOT NULL` e `UNIQUE`.
+- Cada empresa pertence a exatamente um usuário; cada usuário pode ter zero ou uma empresa.
+- O SQL não exige que `usuario.tipo_usuario` seja `EMPRESA`.
 
-- **Cardinalidade no SQL:** um usuário pode ter zero ou uma empresa; cada empresa deve estar associada a exatamente um usuário.
-- **Chave estrangeira:** `empresa.usuario_id` → `usuario.id`, constraint `fk_empresa_usuario`.
-- **Obrigatoriedade:** `empresa.usuario_id` é `NOT NULL`; do lado de `usuario`, não é obrigatório haver uma empresa.
-- **Restrição adicional:** `empresa.usuario_id` é `UNIQUE`, limitando a um registro de empresa por usuário nesta tabela.
-- **Explicação funcional:** representa os dados empresariais associados a uma conta. O SQL não verifica se o tipo dessa conta é `EMPRESA`.
+### `usuario` — `motorista`
 
-### `usuario` → `motorista`
+- FK: `motorista.usuario_id` → `usuario.id` (`fk_motorista_usuario`).
+- `motorista.usuario_id` é `NOT NULL` e `UNIQUE`.
+- Cada motorista pertence a exatamente um usuário; cada usuário pode ter zero ou um motorista.
+- O SQL não exige que `usuario.tipo_usuario` seja `MOTORISTA` nem impede que o mesmo usuário tenha também um registro em `empresa`.
 
-- **Cardinalidade no SQL:** um usuário pode ter zero ou um motorista; cada motorista deve estar associado a exatamente um usuário.
-- **Chave estrangeira:** `motorista.usuario_id` → `usuario.id`, constraint `fk_motorista_usuario`.
-- **Obrigatoriedade:** `motorista.usuario_id` é `NOT NULL`; do lado de `usuario`, não é obrigatório haver um motorista.
-- **Restrição adicional:** `motorista.usuario_id` é `UNIQUE`, limitando a um registro de motorista por usuário nesta tabela.
-- **Explicação funcional:** representa o perfil de motorista PJ associado a uma conta. O SQL não verifica se o tipo dessa conta é `MOTORISTA`, nem impede que o mesmo usuário tenha também registro em `empresa`.
+### `motorista` — `qualificacao`
 
-### `motorista` → `qualificacao`
+- FK: `qualificacao.motorista_id` → `motorista.id` (`fk_qualificacao_motorista`), `NOT NULL`.
+- Cada qualificação pertence a exatamente um motorista; um motorista pode ter zero ou várias qualificações.
+- `qualificacao.motorista_id` não é `UNIQUE`.
 
-- **Cardinalidade:** um motorista pode ter zero ou várias qualificações; cada qualificação deve pertencer a exatamente um motorista.
-- **Chave estrangeira:** `qualificacao.motorista_id` → `motorista.id`, constraint `fk_qualificacao_motorista`.
-- **Obrigatoriedade:** `qualificacao.motorista_id` é `NOT NULL`; do lado de `motorista`, qualificações são opcionais.
-- **Explicação funcional:** permite registrar várias qualificações para o mesmo motorista. Não há `UNIQUE` em `motorista_id` na tabela `qualificacao`.
+### `motorista` — `veiculo`
 
-### `motorista` → `veiculo`
+- FK: `veiculo.motorista_id` → `motorista.id` (`fk_veiculo_motorista`), `NOT NULL`.
+- Cada veículo pertence a exatamente um motorista; um motorista pode ter zero ou vários veículos.
+- `veiculo.motorista_id` não é `UNIQUE`.
 
-- **Cardinalidade:** um motorista pode ter zero ou vários veículos; cada veículo deve pertencer a exatamente um motorista.
-- **Chave estrangeira:** `veiculo.motorista_id` → `motorista.id`, constraint `fk_veiculo_motorista`.
-- **Obrigatoriedade:** `veiculo.motorista_id` é `NOT NULL`; do lado de `motorista`, veículos são opcionais.
-- **Explicação funcional:** permite que o motorista PJ cadastre vários veículos. Não há `UNIQUE` em `veiculo.motorista_id`.
+### `empresa` — `demanda`
 
-### `empresa` → `interesse`
+- FK: `demanda.empresa_id` → `empresa.id` (`fk_demanda_empresa`), `NOT NULL`.
+- Cada demanda pertence a exatamente uma empresa; uma empresa pode ter zero ou várias demandas.
+- `demanda.empresa_id` não é `UNIQUE`.
 
-- **Cardinalidade:** uma empresa pode estar relacionada a zero ou vários interesses; cada interesse deve referenciar exatamente uma empresa.
-- **Chave estrangeira:** `interesse.empresa_id` → `empresa.id`, constraint `fk_interesse_empresa`.
-- **Obrigatoriedade:** `interesse.empresa_id` é `NOT NULL`; do lado de `empresa`, interesses são opcionais.
-- **Explicação funcional:** identifica a empresa relacionada a cada interesse. O SQL não declara unicidade para a combinação empresa e motorista; portanto, não impede interesses repetidos para o mesmo par.
+### `empresa` — `interesse`
 
-### `motorista` → `interesse`
+- FK: `interesse.empresa_id` → `empresa.id` (`fk_interesse_empresa`), `NOT NULL`.
+- Cada interesse referencia exatamente uma empresa; uma empresa pode estar associada a zero ou vários interesses.
+- Não há `UNIQUE` para a combinação empresa/motorista/demanda.
 
-- **Cardinalidade:** um motorista pode estar relacionado a zero ou vários interesses; cada interesse deve referenciar exatamente um motorista.
-- **Chave estrangeira:** `interesse.motorista_id` → `motorista.id`, constraint `fk_interesse_motorista`.
-- **Obrigatoriedade:** `interesse.motorista_id` é `NOT NULL`; do lado de `motorista`, interesses são opcionais.
-- **Explicação funcional:** identifica o motorista relacionado a cada interesse. O SQL não declara unicidade para a combinação empresa e motorista.
+### `motorista` — `interesse`
 
-### `veiculo` → `interesse`
+- FK: `interesse.motorista_id` → `motorista.id` (`fk_interesse_motorista`), `NOT NULL`.
+- Cada interesse referencia exatamente um motorista; um motorista pode estar associado a zero ou vários interesses.
+- `interesse.motorista_id` não é `UNIQUE`.
 
-- **Cardinalidade:** um veículo pode ser referenciado por zero ou vários interesses; cada interesse pode referenciar zero ou um veículo.
-- **Chave estrangeira:** `interesse.veiculo_id` → `veiculo.id`, constraint `fk_interesse_veiculo`.
-- **Obrigatoriedade:** `interesse.veiculo_id` é anulável (`INT NULL`); quando preenchido, deve referenciar um veículo existente. Do lado de `veiculo`, não é obrigatório haver interesses.
-- **Explicação funcional:** permite associar opcionalmente um veículo ao interesse. O SQL verifica a existência do veículo, mas não que ele pertença ao motorista indicado no mesmo interesse.
+### `veiculo` — `interesse`
 
-## 3. Regras de negócio aprovadas
+- FK: `interesse.veiculo_id` → `veiculo.id` (`fk_interesse_veiculo`).
+- `interesse.veiculo_id` é anulável. Cada interesse pode referenciar zero ou um veículo; um veículo pode aparecer em zero ou vários interesses.
+- A FK exige a existência do veículo quando o campo é preenchido, mas não exige que o veículo pertença ao motorista do mesmo interesse.
 
-As regras a seguir são requisitos funcionais aprovados. Algumas estão parcialmente refletidas no SQL; as demais precisam ser aplicadas pela API/backend.
+### `demanda` — `interesse`
 
-- O e-mail é único para cada usuário.
-- O CNPJ deve ser único globalmente entre empresas e motoristas.
-- Cada usuário pode possuir apenas um perfil entre `EMPRESA` e `MOTORISTA`; não poderá possuir os dois simultaneamente.
-- `ADMIN` é um tipo de usuário, não uma tabela separada. Não existe perfil `PROPRIETÁRIO`.
-- Um motorista pode cadastrar vários veículos.
-- Um motorista pode possuir várias qualificações.
-- Um interesse relaciona uma empresa a um motorista e pode indicar um veículo.
-- O veículo indicado em um interesse deve pertencer ao motorista relacionado.
-- Ao criar interesse com veículo, o veículo deve existir e estar disponível, além de pertencer ao motorista relacionado.
-- Veículos com `ativo = FALSE` não aparecem em buscas de disponibilidade e não podem ser selecionados em novos interesses; seus registros são preservados.
-- A empresa cancela somente interesses `PENDENTE`, sem justificativa obrigatória; o motorista cancela somente interesses `ACEITO`, com justificativa obrigatória.
-- O interesse expira automaticamente 24 horas após a criação sem resposta. Interesses `RECUSADO`, `EXPIRADO` ou `CANCELADO` permanecem no histórico; uma nova solicitação pode ser criada após esses estados se o motorista estiver disponível.
-- A inativação de usuário será lógica, bloqueará o acesso e preservará registros e histórico.
-- O fluxo normal da aplicação não deverá realizar exclusões físicas de usuários ou de registros históricos.
+- FK: `interesse.demanda_id` → `demanda.id` (`fk_interesse_demanda`).
+- `interesse.demanda_id` é anulável. Cada interesse pode estar associado a zero ou uma demanda; uma demanda pode estar associada a zero ou vários interesses.
+- A nulabilidade permite interesses sem demanda vinculada. Não há constraint que obrigue `interesse.empresa_id` a ser a empresa proprietária da demanda referenciada.
 
-## 4. Regras garantidas pelo SQL atual
+### `demanda` — `comprovante_entrega`
 
-Esta seção lista as garantias efetivamente declaradas em `01_schema.sql`:
+- FK: `comprovante_entrega.demanda_id` → `demanda.id` (`fk_comprovante_demanda`), `NOT NULL` e `UNIQUE`.
+- Cada comprovante referencia exatamente uma demanda; cada demanda pode ter zero ou um comprovante.
 
-- **Chaves primárias:** todas as seis tabelas têm `id INT AUTO_INCREMENT PRIMARY KEY`.
-- **Chaves estrangeiras:**
-  - `empresa.usuario_id` → `usuario.id` (`fk_empresa_usuario`);
-  - `motorista.usuario_id` → `usuario.id` (`fk_motorista_usuario`);
-  - `qualificacao.motorista_id` → `motorista.id` (`fk_qualificacao_motorista`);
-  - `veiculo.motorista_id` → `motorista.id` (`fk_veiculo_motorista`);
-  - `interesse.empresa_id` → `empresa.id` (`fk_interesse_empresa`);
-  - `interesse.motorista_id` → `motorista.id` (`fk_interesse_motorista`);
-  - `interesse.veiculo_id` → `veiculo.id` (`fk_interesse_veiculo`).
-- **Campos únicos:**
-  - `usuario.email`;
-  - `empresa.usuario_id` e `empresa.cnpj`;
-  - `motorista.usuario_id`, `motorista.cpf` e `motorista.cnpj`;
-  - `veiculo.placa` e `veiculo.renavam`.
-- **Obrigatoriedade nas relações:** `empresa.usuario_id`, `motorista.usuario_id`, `qualificacao.motorista_id`, `veiculo.motorista_id`, `interesse.empresa_id` e `interesse.motorista_id` são `NOT NULL`. `interesse.veiculo_id` aceita `NULL`.
-- **Valores enumerados:** `usuario.tipo_usuario` aceita `EMPRESA`, `MOTORISTA` e `ADMIN`; `interesse.status` aceita `PENDENTE`, `ACEITO`, `RECUSADO`, `EXPIRADO` e `CANCELADO`.
-- **Defaults relevantes:** `usuario.status` inicia com `TRUE`; `motorista.disponivel` e `veiculo.disponivel` iniciam com `FALSE`; `veiculo.ativo` inicia com `TRUE`; `interesse.status` inicia com `PENDENTE`.
+### `interesse` — `comprovante_entrega`
 
-As FKs garantem que a referência apontada exista. As restrições `UNIQUE` se aplicam às colunas indicadas dentro de suas respectivas tabelas. O SQL não declara `ON DELETE CASCADE`.
+- FK: `comprovante_entrega.interesse_id` → `interesse.id` (`fk_comprovante_interesse`), `NOT NULL` e `UNIQUE`.
+- Cada comprovante referencia exatamente um interesse; cada interesse pode ter zero ou um comprovante.
 
-## 5. Regras que dependem do backend
+### `motorista` — `comprovante_entrega`
 
-O SQL atual não garante os requisitos a seguir; a API deverá validá-los e aplicá-los:
+- FK: `comprovante_entrega.motorista_id` → `motorista.id` (`fk_comprovante_motorista`), `NOT NULL`.
+- Cada comprovante referencia exatamente um motorista; um motorista pode estar associado a zero ou vários comprovantes.
+- A FK não verifica que esse motorista seja o motorista do interesse indicado no mesmo comprovante.
 
-- **Unicidade global do CNPJ:** `empresa.cnpj` e `motorista.cnpj` têm restrições `UNIQUE` separadas. Não há restrição cruzada entre as duas tabelas.
-- **Exclusividade de perfil:** os `UNIQUE` independentes em `empresa.usuario_id` e `motorista.usuario_id` não impedem o mesmo usuário de aparecer nas duas tabelas.
-- **Correspondência entre tipo e perfil:** as FKs não garantem `usuario.tipo_usuario = 'EMPRESA'` para uma empresa nem `usuario.tipo_usuario = 'MOTORISTA'` para um motorista. Também cabe ao backend impedir associação indevida de registros de perfil a usuários `ADMIN`.
-- **Veículo associado ao interesse:** a FK confirma que o veículo existe, mas o SQL não valida que esteja ativo/disponível nem compara `veiculo.motorista_id` com `interesse.motorista_id`. O backend deve conferir existência, `veiculo.ativo = TRUE`, `veiculo.disponivel = TRUE` e propriedade em relação a `interesse.motorista_id` antes de criar o interesse.
-- **Prazo e transições de interesse:** o SQL limita os valores de `status` e armazena os campos de prazo/cancelamento, mas não calcula o limite de 24 horas, expira registros automaticamente nem valida ator, estado e justificativa de cancelamento. Essas regras dependem do backend.
-- **Bloqueio de usuários inativos:** `usuario.status` armazena um valor booleano, mas o SQL não impede autenticação de usuários com status `FALSE`.
-- **Preservação do histórico:** o SQL não estabelece uma política de exclusão lógica para todas as entidades nem impede que a aplicação tente excluir registros fisicamente. O fluxo da API deve inativar usuários, bloquear seu acesso e evitar exclusões físicas de usuários e dados históricos.
+## 3. Diagrama ER
 
-As verificações de unicidade global do CNPJ e exclusividade de perfil também precisam considerar requisições simultâneas: uma checagem apenas antes do `INSERT` pode permitir duplicidade concorrente, pois o esquema atual não possui uma restrição que as imponha entre tabelas.
-
-## 6. Diagrama textual
-
-O diagrama abaixo representa as seis tabelas, as colunas usadas nas relações e as cardinalidades permitidas pelas FKs e restrições do SQL. Ele não representa regras adicionais do backend como se fossem garantidas pelo banco.
+O diagrama representa as FKs e as cardinalidades permitidas pelo schema. `sessions` foi omitida por ser tabela operacional do armazenamento de sessão e não ter FK declarada para as entidades de negócio.
 
 ```mermaid
 erDiagram
     USUARIO {
         int id PK
-        string email UK
-        string tipo_usuario
+        varchar email UK
+        varchar senha
+        enum tipo_usuario
         boolean status
+        datetime data_cadastro
     }
     EMPRESA {
         int id PK
         int usuario_id FK,UK
-        string cnpj UK
+        varchar razao_social
+        varchar cnpj UK
     }
     MOTORISTA {
         int id PK
         int usuario_id FK,UK
-        string cpf UK
-        string cnpj UK
+        varchar nome
+        varchar cpf UK
+        varchar cnpj UK
+        varchar foto_perfil_arquivo
+        boolean disponivel
     }
     QUALIFICACAO {
         int id PK
         int motorista_id FK
-        string titulo
+        varchar titulo
+        text descricao
     }
     VEICULO {
         int id PK
         int motorista_id FK
-        string placa UK
-        string renavam UK
+        varchar placa UK
+        varchar renavam UK
+        boolean disponivel
+        boolean ativo
+    }
+    DEMANDA {
+        int id PK
+        int empresa_id FK
+        date data_transporte
+        enum status
     }
     INTERESSE {
         int id PK
         int empresa_id FK
         int motorista_id FK
-        int veiculo_id FK "NULL permitido"
-        string status
+        int veiculo_id FK "nullable"
+        int demanda_id FK "nullable"
+        enum status
+        datetime data_limite_resposta
+    }
+    COMPROVANTE_ENTREGA {
+        int id PK
+        int demanda_id FK,UK
+        int interesse_id FK,UK
+        int motorista_id FK
+        char nome_arquivo UK
+        date data_entrega
+        time horario_entrega
     }
 
     USUARIO ||--o| EMPRESA : "usuario_id"
     USUARIO ||--o| MOTORISTA : "usuario_id"
     MOTORISTA ||--o{ QUALIFICACAO : "motorista_id"
     MOTORISTA ||--o{ VEICULO : "motorista_id"
+    EMPRESA ||--o{ DEMANDA : "empresa_id"
     EMPRESA ||--o{ INTERESSE : "empresa_id"
     MOTORISTA ||--o{ INTERESSE : "motorista_id"
     VEICULO o|--o{ INTERESSE : "veiculo_id opcional"
+    DEMANDA o|--o{ INTERESSE : "demanda_id opcional"
+    DEMANDA ||--o| COMPROVANTE_ENTREGA : "demanda_id unico"
+    INTERESSE ||--o| COMPROVANTE_ENTREGA : "interesse_id unico"
+    MOTORISTA ||--o{ COMPROVANTE_ENTREGA : "motorista_id"
 ```
 
-**Limite do diagrama:** o SQL permite, estruturalmente, que um mesmo `usuario` tenha um registro em `empresa` e outro em `motorista`, apesar da regra aprovada proibir os dois perfis simultâneos. O diagrama também não expressa que o veículo de um interesse deve pertencer ao motorista do próprio interesse; essa validação é do backend.
+Na notação, `||` indica exatamente um, `o|` zero ou um e `o{` zero ou muitos. Para cada relação, a FK obrigatória ou anulável está especificada no texto acima.
 
-## 7. Orientações para o Rafael
+## 4. Garantias declaradas diretamente no MySQL
 
-- No cadastro, validar a relação entre tipo de usuário e perfil e impedir que uma conta tenha simultaneamente perfil de empresa e de motorista.
-- Validar o CNPJ globalmente nas tabelas `empresa` e `motorista`; considerar concorrência, pois o SQL atual não impõe essa unicidade cruzada.
-- Ao criar interesse com `veiculo_id`, confirmar que o veículo existe, está disponível e pertence ao `motorista_id` informado.
-- No login e na validação de sessão, recusar usuários com `usuario.status = FALSE`.
-- Implementar inativação lógica e não expor exclusões físicas de usuários ou registros que precisem permanecer no histórico.
-- Respeitar as FKs e os `UNIQUE` existentes, tratando violações do banco como respostas de erro apropriadas.
-- Aplicar autorização por perfil e propriedade em todas as operações; a existência de uma FK não autoriza um usuário a acessar o registro relacionado.
+- PK `id` em cada tabela de negócio.
+- FKs listadas nas relações acima, que exigem a existência do registro referenciado.
+- Nulabilidade e enums definidos em cada coluna no schema.
+- Unicidade de `usuario.email`; `empresa.usuario_id` e `empresa.cnpj`; `motorista.usuario_id`, `motorista.cpf` e `motorista.cnpj`; `veiculo.placa` e `veiculo.renavam`; `comprovante_entrega.demanda_id`, `interesse_id` e `nome_arquivo`.
+- Defaults declarados no schema, incluindo `usuario.status = TRUE`, `motorista.disponivel = FALSE`, `veiculo.disponivel = FALSE`, `veiculo.ativo = TRUE`, `demanda.status = 'ABERTA'` e `interesse.status = 'PENDENTE'`.
+- Índices não únicos para consultas de demandas, interesses e comprovantes. Eles não impõem unicidade.
+- Não há cláusulas `ON DELETE` ou `ON UPDATE` declaradas para as FKs, portanto o schema não declara cascata.
 
-## Atualização: demandas de transporte
+## 5. Validações de backend e regras não garantidas estruturalmente
 
-A tabela `demanda` referencia sua empresa por `empresa_id`; uma empresa pode publicar várias demandas. `interesse.demanda_id` é opcional e vincula a manifestação a uma demanda específica, preservando interesses empresariais do fluxo anterior que não estão associados a uma publicação. As listas do dashboard e de demandas abertas são paginadas e usam índices por empresa/status/data e demanda/data.
+Os módulos `backend/src/routes/` aplicam regras da aplicação para complementar as FKs. Entre elas estão autorização por sessão e perfil, propriedade dos registros, estados válidos para operações, disponibilidade e associações compostas.
 
-## Atualização: comprovante de entrega
+- Ao criar interesse no fluxo legado, o backend confere que o veículo pertence ao motorista e está ativo e disponível; no fluxo vinculado a uma demanda, confere a propriedade e que o veículo esteja ativo. A FK `veiculo_id` sozinha verifica apenas que o veículo existe.
+- No fluxo de demanda, o backend deriva a empresa da demanda e associa o interesse a ela; o schema não impõe igualdade entre `interesse.empresa_id` e `demanda.empresa_id`.
+- No fluxo de conclusão, o backend verifica o motorista ligado ao interesse aceito e à demanda em andamento antes de gravar o comprovante. As FKs de `comprovante_entrega` não impõem que `motorista_id` corresponda ao motorista de `interesse_id`, nem que esse interesse aponte para `demanda_id`.
+- A aplicação verifica tipos de usuário e propriedade de perfis. O schema não impõe correspondência entre `usuario.tipo_usuario` e a tabela de perfil.
+- A unicidade de CNPJ é por tabela: `empresa.cnpj` e `motorista.cnpj` possuem constraints `UNIQUE` separadas. Não existe unicidade global de CNPJ no schema.
+- `empresa.usuario_id` e `motorista.usuario_id` são únicos separadamente. A estrutura permite que um mesmo usuário tenha um perfil em cada tabela.
+- Prazo de resposta, expiração de interesse, transições de interesse/demanda, disponibilidade e acesso a arquivos são regras de aplicação, não regras relacionais garantidas pelas FKs.
 
-`comprovante_entrega` tem relação única com a demanda e com o interesse aceito e identifica o motorista que registrou a entrega. O arquivo fica no armazenamento privado local; a tabela guarda somente o identificador aleatório e metadados. As restrições `UNIQUE` impedem uma segunda conclusão para a mesma demanda ou interesse.
+Para os relacionamentos de motorista, veículo, interesse e comprovante, portanto, o modelo garante as referências individuais declaradas, mas a correspondência entre essas entidades depende também das verificações do backend.

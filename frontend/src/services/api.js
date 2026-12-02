@@ -231,6 +231,20 @@ export async function listAdminDemands(filters = {}) {
   return demandRequest(`/admin/demands?${params.toString()}`)
 }
 
+export async function getAdminDemoSummary() {
+  return (await demandRequest('/admin-demo/summary')).data
+}
+
+export async function listAdminDemoUsers({ page = 1, limit = 10 } = {}) {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) })
+  return demandRequest('/admin-demo/users?' + params.toString())
+}
+
+export async function listAdminDemoDemands({ page = 1, limit = 10 } = {}) {
+  const params = new URLSearchParams({ page: String(page), limit: String(limit) })
+  return demandRequest('/admin-demo/demands?' + params.toString())
+}
+
 export async function getAdminDemand(id) {
   return (await demandRequest(`/admin/demands/${id}`)).data
 }

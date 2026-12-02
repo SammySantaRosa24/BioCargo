@@ -1,247 +1,213 @@
 # Arquitetura geral — BioCargo
 
-Este documento registra a arquitetura do BioCargo atualizada em 16/11/2026. O estado de cada endpoint e seu contrato de payloads estão detalhados em [`05_contrato_api_endpoints.md`](./05_contrato_api_endpoints.md); áreas React autenticadas ainda não fazem parte do frontend atual.
+Este documento descreve a arquitetura presente no código do repositório. Rotas e contratos HTTP detalhados estão em [`05_contrato_api_endpoints.md`](./05_contrato_api_endpoints.md) e [`07_admin_fotos_conclusao.md`](./07_admin_fotos_conclusao.md); o esquema e seus relacionamentos estão em [`../database/01_schema.sql`](../database/01_schema.sql), [`../database/02_dicionario_dados.md`](../database/02_dicionario_dados.md) e [`../database/03_relacionamentos.md`](../database/03_relacionamentos.md).
 
-## 1. Visão geral da arquitetura
+## 1. Visão geral do BioCargo
 
-O BioCargo é uma aplicação web com frontend React, uma API REST em Node.js e Express e um banco MySQL 8. O MVP mantém frontend, API e persistência como partes de uma aplicação única, sem microserviços.
+BioCargo é uma aplicação web que conecta empresas que solicitam transportes biológicos a motoristas PJ. O sistema oferece áreas para empresas, motoristas e administradores. O navegador executa o frontend React, que consome uma API HTTP em Node.js e Express. A API aplica autenticação e regras de acesso e é a única parte da aplicação que se conecta ao MySQL.
 
-**Existente:** o frontend oferece landing page, login e cadastros de empresa e motorista PJ integrados à API. O backend implementa cadastro, login, sessão MySQL, perfis próprios, veículos, qualificações, pesquisa, interesses e inativação administrativa.
+O repositório inclui código, instruções de execução local e configuração demonstrativa para Vercel/Render. Versões anteriores do frontend e backend foram publicadas nesses provedores; esta branch de consolidação não foi publicada.
 
-**Arquitetura:** o frontend consome a API REST; somente o backend acessa o MySQL. As próximas telas autenticadas do frontend ainda precisam ser integradas.
+## 2. Objetivo e limites da arquitetura
+
+A arquitetura organiza a interface, a API e a persistência como partes de uma aplicação única. O frontend é responsável por apresentar as páginas, coletar dados e chamar a API. O backend valida as requisições, verifica sessão, perfil e propriedade dos registros, executa as operações e retorna respostas JSON ou arquivos autorizados. O MySQL armazena os dados relacionais e as sessões.
+
+O código não está organizado em microserviços nem em camadas independentes de controllers, services e repositories. Os módulos de rota contêm handlers HTTP, validações e consultas SQL. `server.js` configura o Express, sessão, CORS e rotas, além de manter os handlers de autenticação e cadastro.
+
+## 3. Tecnologias utilizadas e versões declaradas
+
+As versões abaixo são as faixas declaradas nos manifests, não uma afirmação sobre versões instaladas em qualquer ambiente:
+
+| Parte | Tecnologia | Versão declarada |
+|---|---|---|
+| Frontend | React e React DOM | `^19.3.1` |
+| Frontend | React Router DOM | `^7.18.5` |
+| Frontend | Vite | `^8.3.5` |
+| Frontend | `@vitejs/plugin-react` | `^6.1.2` |
+| Frontend | Oxlint | `^1.89.0` |
+| Backend | Express | `^5.3.0` |
+| Backend | `mysql2` | `^3.24.6` |
+| Backend | `express-session` | `^1.19.0` |
+| Backend | `express-mysql-session` | `^3.0.3` |
+| Backend | CORS | `^2.8.6` |
+| Backend | dotenv | `^18.0.9` |
+| Persistência | MySQL | MySQL 8, conforme README e schema |
+
+Frontend e backend usam JavaScript com módulos ES. Os estilos do frontend são CSS. O requisito de Node.js para o Vite 8 indicado no README é `^20.19.0` ou `>=22.12.0`; o projeto não fixa uma versão única do Node.js.
+
+## 4. Arquitetura geral: frontend, backend e banco de dados
 
 ```mermaid
 flowchart LR
-    U[Pessoa usuária] -->|Navegador| F[Frontend React]
-    F -->|Requisições HTTP / JSON| API[API REST<br/>Node.js + Express]
-    API -->|Consultas parametrizadas| DB[(MySQL 8<br/>biocargo)]
+    Pessoa[Pessoa usuária] --> Browser[Navegador]
+    Browser --> React[Frontend React / Vite]
+    React -->|HTTP, JSON, cookie de sessão| Express[API Express / Node.js]
+    Express -->|mysql2 / SQL parametrizado| MySQL[(MySQL 8)]
+    Express -->|arquivos privados autorizados| Storage[Armazenamento local privado]
 ```
 
-## 2. Tecnologias utilizadas e responsabilidades
+O armazenamento local privado é usado para imagens de perfil de motoristas e comprovantes de entrega. O banco guarda identificadores e metadados desses arquivos; a API controla seu acesso. A localização pode ser configurada pelas variáveis de ambiente documentadas no `.env.example` e no documento de funcionalidades administrativas.
 
-| Tecnologia | Estado | Responsabilidade |
-|---|---|---|
-| React e JavaScript | Existente | Construir a interface e os componentes do frontend. |
-| Vite | Existente | Servir o frontend durante o desenvolvimento e gerar o build. |
-| React Router DOM | Existente | Organizar as rotas de página no frontend. |
-| CSS puro | Existente | Definir estilos e responsividade. |
-| Node.js e JavaScript | Existente | Executar o backend. |
-| Express | Existente | Compor a API HTTP e organizar middlewares e rotas. |
-| MySQL 8 | Banco existente | Persistir usuários, empresas, motoristas, qualificações, veículos e interesses. |
-| API REST | Parcialmente existente | API JSON sob `/api/v1`; ver contrato para endpoints implementados e pendências. |
+## 5. Estrutura atual de pastas e responsabilidades
 
-O frontend declara React, React DOM, React Router DOM, Vite e Oxlint em `frontend/package.json`. O backend declara Express, `mysql2/promise`, `express-session` e `express-mysql-session` em `backend/package.json`.
-
-## 3. Comunicação entre frontend, backend e banco
-
-O frontend envia requisições HTTP à API Express. A API valida dados e permissões, aplica regras de negócio e opera no MySQL. A API retorna respostas apropriadas sem expor detalhes internos do banco.
-
-Fluxo de comunicação:
-
-1. A página coleta os dados e chama um serviço HTTP do frontend.
-2. O serviço envia a requisição à rota correspondente da API.
-3. A rota encaminha a requisição ao controlador e aos serviços de negócio.
-4. O backend valida autorização e dados, executa as regras e solicita operações ao acesso a dados.
-5. O acesso a dados consulta ou atualiza o MySQL.
-6. A API responde em formato acordado; o frontend apresenta o resultado ou erros nos campos/formulário.
-
-O contrato atual de payloads, status, paginação e autenticação está em `docs/05_contrato_api_endpoints.md`. O proxy Vite encaminha `/api` para o backend durante o desenvolvimento.
-
-## 4. Responsabilidades por camada
-
-### Apresentação — frontend
-
-**Existente:** páginas e componentes React, rotas públicas, estilos CSS e validações locais de CPF, CNPJ e confirmação de senha.
-
-**Parcialmente existente:** serviços HTTP integram cadastro e login. Estado de sessão, telas de perfil e demais áreas autenticadas ainda precisam ser integrados. As restrições visuais no frontend não substituem autenticação, autorização ou validação no backend.
-
-### Rotas e controladores — backend
-
-**Existente:** Express define as rotas; middlewares revalidam sessão, conta ativa e perfil. Módulos de perfil, veículos, qualificações, pesquisa, interesses e administração estão em `backend/src/routes/`; autenticação e cadastro permanecem em `server.js`.
-
-### Serviços e regras de negócio — backend
-
-**Existente:** os módulos de rota aplicam as regras do contrato, inclusive propriedade, disponibilidade e transições de interesse. Fluxos relacionados usam transações MySQL quando necessário.
-
-### Acesso a dados e MySQL — backend
-
-**Existente:** `mysql2/promise` fornece o pool e consultas parametrizadas. Cadastro e criação de interesse usam transações; as operações respeitam FKs e `UNIQUE` disponíveis no schema. Regras globais de CNPJ e exclusividade de perfil ainda não têm garantia concorrente no schema.
-
-### Middlewares e configuração — backend
-
-**Existente:** middleware de autenticação e autorização por perfil valida cada sessão contra `usuario`. Segredo de sessão é obrigatório; cookie de sessão usa `httpOnly`, `sameSite=lax` e `secure` em produção. CORS aceita somente origens explícitas em `CORS_ORIGINS`; sem configuração, use same-origin/Vite proxy.
-
-## 5. Fluxo de cadastro e autenticação
-
-### Cadastro
-
-**Existente:** há formulários separados para Empresa e Motorista PJ. O formulário de empresa coleta razão social, nome fantasia, CNPJ, telefone, e-mail e senha; o de motorista coleta nome, CPF, CNPJ, telefone, e-mail e senha. Ambos validam localmente e enviam cadastro à API.
-
-**Implementado no backend:**
-
-1. A pessoa escolhe o tipo de cadastro na página `/cadastro`.
-2. O frontend valida a entrada para orientar a pessoa e envia os dados do perfil escolhido à API.
-3. O backend valida novamente os dados, verifica duplicidades e aplica as regras de negócio.
-4. O backend cria o usuário e o registro correspondente em `empresa` ou `motorista`, mantendo a consistência da operação.
-5. A API retorna o resultado conforme `docs/05_contrato_api_endpoints.md`.
-
-O tipo de usuário é definido pelo endpoint do servidor; cadastro público não pode escolher `ADMIN`. Senhas usam `scrypt`; cadastro não inicia uma sessão automaticamente.
-
-### Autenticação
-
-**Existente:** `/login` autentica por meio da API e recebe uma sessão HTTP armazenada no MySQL.
-
-**Implementado no backend:** e-mails são normalizados; login recusa contas inativas; rotas protegidas revalidam status e perfil. A operação administrativa inativa a conta e remove suas sessões. O frontend ainda não tem estado de sessão nem áreas autenticadas.
-
-```mermaid
-sequenceDiagram
-    actor Pessoa
-    participant Front as Frontend React
-    participant API as API Express
-    participant DB as MySQL
-    Pessoa->>Front: Envia formulário de cadastro ou login
-    Front->>API: Requisição HTTP com dados
-    API->>API: Valida entrada e regras de negócio
-    API->>DB: Consulta ou grava usuário e perfil
-    DB-->>API: Resultado da operação
-    API-->>Front: Resposta de sucesso ou erro
-    Front-->>Pessoa: Confirmação, erros ou área correspondente
-```
-
-O diagrama resume o fluxo de cadastro e autenticação atualmente integrado.
-
-## 6. Fluxo de busca de motoristas e veículos
-
-**Implementado:** empresa autenticada pesquisa motoristas ativos e disponíveis com filtros de disponibilidade do veículo, marca, modelo, ano e título de qualificação. Os resultados minimizam dados pessoais e incluem veículos ativos. Localização não existe no schema.
-
-O esquema atual relaciona veículos a motoristas por `veiculo.motorista_id`. O backend deve manter essa relação e não permitir que a consulta exponha dados que não façam parte do resultado autorizado. Não estão definidos aqui filtros específicos, ordenação ou campos públicos além do que consta no esquema.
-
-## 7. Fluxo de demonstração de interesse
-
-**Implementado:** empresa autenticada cria e consulta interesses; motorista consulta, aceita/recusa e cancela após aceite com justificativa. A API deriva a empresa da sessão e valida disponibilidade, propriedade do veículo e transições permitidas.
-
-O SQL relaciona `interesse` a empresa, motorista e veículo por FKs e permite `veiculo_id` nulo. Regras de propriedade, duplicidade de estados ativos e transições são aplicadas pelo backend.
-
-## 8. Estrutura de pastas
-
-### Estrutura existente relevante
+### Frontend
 
 ```text
-BioCargo/
-├── README.md                     # instruções e status atual
-├── backend/
-│   ├── package.json
-│   ├── src/
-│   │   ├── config/database.js
-│   │   ├── middleware/authorization.js
-│   │   ├── routes/               # perfis, veículos, qualificações, busca, interesses, admin
-│   │   └── server.js             # autenticação e inicialização Express
-│   └── test/                     # testes HTTP com pool MySQL simulado
-├── database/
-│   ├── 01_schema.sql             # existente
-│   ├── 02_dicionario_dados.md    # existente
-│   └── 03_relacionamentos.md     # existente
-├── docs/
-│   ├── 04_arquitetura_geral.md  # existente
-│   ├── 05_contrato_api_endpoints.md # contrato e status dos endpoints
-│   └── 06_handoff_backend_rafael.md
-└── frontend/
-    ├── package.json
-    ├── vite.config.js
-    └── src/
-        ├── components/
-        ├── pages/
-        ├── routes/
-        ├── styles/
-        └── utils/
+frontend/src/
+├── components/       # componentes de autenticação, layout e painéis
+├── pages/            # páginas públicas, de empresa, motorista e administração
+├── routes/           # rotas declaradas com React Router
+├── services/         # cliente HTTP para a API
+├── styles/           # folhas CSS por áreas da interface
+├── utils/            # validações e utilitários compartilhados
+├── App.jsx
+└── main.jsx
 ```
 
-### Evolução possível da organização
+`components/` contém layouts e elementos reutilizados; `pages/` implementa as telas; `routes/AppRoutes.jsx` declara os caminhos; `services/api.js` centraliza chamadas HTTP; `styles/` e `utils/` organizam estilos e funções auxiliares.
 
-Controladores e serviços separados podem ser introduzidos conforme os módulos cresçam; não são necessários para as rotas atuais.
+### Backend
 
 ```text
-BioCargo/
-├── backend/
-│   ├── src/
-│   │   ├── config/          # ambiente e conexão MySQL
-│   │   ├── routes/          # caminhos REST
-│   │   ├── controllers/     # entrada HTTP e respostas
-│   │   ├── services/        # regras e fluxos de negócio
-│   │   ├── repositories/    # consultas e persistência
-│   │   ├── middlewares/     # autenticação, autorização, validação e erros
-│   │   ├── validations/     # regras de entrada
-│   │   └── app.js           # configuração da aplicação Express
-│   └── server.js            # inicialização do servidor
-├── database/
-│   ├── 01_schema.sql
-│   ├── 02_dicionario_dados.md
-│   └── 03_relacionamentos.md
-├── docs/
-│   ├── 04_arquitetura_geral.md
-│   └── 05_contrato_api_endpoints.md
-└── frontend/
-    └── src/
-        ├── components/
-        ├── context/         # estado de sessão, se essa abordagem for adotada
-        ├── pages/
-        ├── routes/
-        ├── services/        # cliente HTTP e chamadas por módulo
-        ├── styles/
-        └── utils/
+backend/src/
+├── config/database.js          # pool mysql2
+├── middleware/authorization.js # valida sessão e tipo de usuário
+├── routes/                     # handlers e consultas por domínio
+├── seeds/                      # dados locais de teste
+├── utils/                      # documentos, senhas, validação e arquivos
+└── server.js                   # Express, sessão, CORS e autenticação/cadastro
 ```
 
-O detalhamento das subpastas deve acompanhar os módulos efetivamente implementados. A proposta não exige criar todas as pastas de uma vez.
+Os arquivos de `routes/` agrupam operações de perfis, veículos, qualificações, busca, interesses, demandas, entrega, fotos e administração. Essas rotas implementam diretamente os handlers e operações SQL; não há diretórios de controllers, services ou repositories no código atual.
 
-## 9. Padrões de organização e comunicação entre camadas
+### Banco e documentação
 
-- Manter a comunicação do frontend com o backend pela API HTTP; nenhuma página ou componente deve consultar o MySQL diretamente.
-- Agrupar chamadas do frontend em serviços por domínio à medida que as telas autenticadas forem integradas.
-- As rotas atuais validam entrada, executam regras de domínio e consultas parametrizadas; separar controladores/serviços/repositórios é uma evolução possível.
-- Validar dados tanto no frontend, para usabilidade, quanto no backend, como limite confiável de entrada.
-- Aplicar autenticação e autorização na API em cada operação protegida, sem confiar apenas em rotas ocultas no frontend.
-- Seguir o contrato atual para respostas; handlers devolvem mensagens de erro genéricas sem stack trace ou SQL.
-- Usar transações em operações que criem ou atualizem registros relacionados e precisem manter consistência.
-- Preservar o histórico: inativar usuários logicamente, bloquear acesso de contas inativas e não realizar exclusões físicas no fluxo normal da aplicação.
-- Não tratar regra de negócio como restrição do banco quando ela não estiver expressa em `01_schema.sql`.
+`database/01_schema.sql` representa o esquema completo para criação do banco. `database/migrations/` contém alterações incrementais destinadas a bancos já existentes. As demais referências técnicas ficam em `docs/` e nos documentos do diretório `database/`.
 
-## 10. Responsabilidades de Samy e Rafael
+## 6. Rotas públicas e áreas autenticadas
 
-Conforme a divisão de trabalho informada para esta etapa:
+As rotas do frontend estão declaradas em `frontend/src/routes/AppRoutes.jsx`.
 
-| Responsável | Escopo |
+| Área | Rotas |
 |---|---|
-| Samy | Preparação da base do projeto, frontend e documentação técnica. O frontend público e a documentação do banco já existem parcialmente. |
-| Rafael | Implementação do backend, APIs, autenticação e integração com o frontend e o MySQL. |
+| Pública | `/`, `/empresas`, `/motoristas-pj`, `/login`, `/cadastro`, `/cadastro/empresa`, `/cadastro/motorista` |
+| Empresa | `/empresa`, `/empresa/demandas/nova`, `/empresa/demandas/:id`, `/empresa/motoristas` |
+| Motorista | `/motorista`, `/motorista/perfil` |
+| Administrador | `/admin`, `/admin/usuarios`, `/admin/usuarios/:id`, `/admin/demandas`, `/admin/demandas/:id` |
+| Visualização demonstrativa | `/admin-demo` (sessão autenticada e ativa; somente leitura) |
 
-Contratos de API, decisões pendentes e validações de regras que não estão garantidas pelo SQL devem ser alinhados entre as partes antes de integrar os fluxos.
+Os layouts dos painéis consultam a sessão e direcionam usuários conforme autenticação e tipo de conta. Essa navegação no frontend organiza a experiência; a autorização efetiva das operações protegidas também é verificada pelo backend.
 
-## 11. Decisões técnicas já tomadas
+## 7. Painéis e funcionalidades de empresa, motorista e administrador
 
-- O projeto será uma aplicação web com frontend React e backend Node.js/Express em JavaScript.
-- O frontend utiliza Vite, React Router DOM e CSS puro.
-- O banco é MySQL 8 e seu esquema atual está registrado em `database/01_schema.sql`.
-- O frontend e o backend se comunicarão por API REST.
-- O escopo é um MVP em arquitetura única; não serão adotados microserviços.
-- Os tipos de usuário são `EMPRESA`, `MOTORISTA` e `ADMIN`; `ADMIN` não possui tabela própria e não existe perfil `PROPRIETÁRIO`.
-- O CNPJ deve ser único globalmente entre as tabelas `empresa` e `motorista`.
-- Cada usuário poderá possuir somente um perfil: `EMPRESA` ou `MOTORISTA`, nunca os dois simultaneamente.
-- A inativação de usuários deve ser lógica, bloquear acesso e preservar o histórico. O fluxo normal não deve excluir fisicamente usuários ou registros históricos.
-- A inativação é executada por um `ADMIN` ativo no endpoint administrativo; define `usuario.status = FALSE`, remove sessões ativas e preserva o histórico.
-- E-mails serão normalizados removendo espaços externos e convertendo para minúsculas; cadastro, login e validação de unicidade usarão essa mesma forma canônica.
-- Datas e horários da API serão retornados em ISO 8601 UTC; o frontend fará a conversão para o horário local na apresentação. Como `DATETIME` não guarda fuso, o backend deverá configurar a conexão MySQL em UTC ou fazer conversões explícitas, sem alteração do esquema nesta etapa.
-- Cadastro e login existentes no frontend estão integrados; as áreas autenticadas ainda não foram criadas.
+- **Empresa:** painel com resumo e lista de demandas; criação, visualização, edição e cancelamento conforme o estado da demanda; pesquisa de motoristas e consulta das manifestações recebidas. As operações são realizadas pela API com dados da conta autenticada.
+- **Motorista:** painel com demandas disponíveis, serviços e histórico; envio e consulta de manifestações de interesse; visualização/edição do perfil, disponibilidade e foto; conclusão de serviço aceito com comprovante.
+- **Administrador:** painel de resumo; listagem e consulta de usuários; ativação/inativação administrativa de contas; listagem e consulta de demandas. A interface utiliza endpoints que exigem conta `ADMIN`.
 
-## 12. Pontos pendentes de definição
+O painel ADMIN original continua exigindo o tipo `ADMIN`. A página separada `/admin-demo` permite que qualquer usuário autenticado e ativo consulte indicadores e listagens minimizadas em modo somente leitura; a autorização e a minimização de campos são aplicadas também pela API em `routes/adminDemoRoutes.js`. Ela não altera permissões nem substitui o painel administrativo original. As telas e operações disponíveis podem ser conferidas em `frontend/src/pages/` e `frontend/src/components/`. As regras permitidas para cada transição permanecem no backend e estão detalhadas no contrato da API.
 
-Antes ou durante a implementação, Samy e Rafael precisam definir:
+## 8. Organização dos módulos e endpoints da API
 
-- O procedimento seguro para provisionar a primeira conta `ADMIN`.
-- Regras técnicas para garantir CNPJ globalmente único e perfil exclusivo sob concorrência; o schema atual só garante unicidade dentro de cada tabela.
-- Revisar collation e valores de e-mail existentes para alinhar a restrição `UNIQUE` à normalização da API.
-- Renovação de sessão além das 24 horas; cookie seguro em produção e revogação por inativação já estão implementados.
-- Aprovação de produto para exibir nome do motorista na pesquisa; atualmente a resposta o omite.
-- Alteração de e-mail/documentos em perfis não está incluída nas rotas atuais.
-- Definir a política de conexão/conversão UTC para todos os campos `DATETIME`; interesses já usam `UTC_TIMESTAMP()` e retornam ISO UTC.
-- Origens cross-site exigem política adicional de cookie/CSRF; same-origin/proxy Vite e CORS de origens exatas do mesmo site estão configurados.
-Os endpoints implementados e regras de transição atuais estão descritos em `docs/05_contrato_api_endpoints.md`. Os itens acima continuam pendentes; as telas autenticadas do frontend também precisam ser alinhadas e construídas.
+A API é montada sob `/api/v1`. O `server.js` registra os módulos abaixo; os caminhos e formatos completos devem ser consultados nos documentos de contrato.
+
+| Módulo | Arquivo | Operações principais |
+|---|---|---|
+| Autenticação e cadastro | `server.js` | cadastro de empresa/motorista, login, sessão atual, logout e health check |
+| Perfis | `routes/profileRoutes.js` | consultar e atualizar perfis próprios de empresa e motorista |
+| Veículos | `routes/vehicleRoutes.js` | cadastrar, consultar, editar dados e disponibilidade |
+| Qualificações | `routes/qualificationRoutes.js` | cadastrar, consultar e atualizar qualificações do motorista |
+| Busca | `routes/searchRoutes.js` | buscar motoristas para empresas com filtros e paginação |
+| Interesses | `routes/interestRoutes.js` | criar e consultar interesses, responder, cancelar e processar expiração |
+| Demandas | `routes/demandRoutes.js` | criar, listar, consultar, editar e cancelar demandas; listar/apresentar interesse em demandas |
+| Entrega | `routes/deliveryRoutes.js` | listar serviços, registrar conclusão e consultar comprovante autorizado |
+| Fotos | `routes/driverPhotoRoutes.js` | consultar, enviar e exibir fotos de perfil conforme autorização |
+| Administração | `routes/adminRoutes.js` | resumo, consulta de usuários e demandas e alteração de status da conta |
+| Painel demonstrativo | `routes/adminDemoRoutes.js` | indicadores e listagens minimizadas, somente leitura, para usuários autenticados e ativos |
+
+Os handlers devolvem JSON para operações de dados e mensagens de erro. Uploads de imagem usam requisições multipart tratadas pelos utilitários locais do backend. O endpoint de arquivo não equivale a um diretório público: a API valida autorização antes de entregar imagens privadas.
+
+## 9. Autenticação, sessões, cookies e controle de acesso
+
+O login valida credenciais e cria uma sessão usando `express-session`, com `express-mysql-session` como armazenamento MySQL. A sessão usa o cookie `biocargo.sid`, marcado `httpOnly`, com validade de 24 horas; `secure` é habilitado em produção e `sameSite` usa `lax` localmente e `none` por padrão em produção, podendo ser configurado por variável de ambiente. `SESSION_SECRET` precisa estar configurado para iniciar a API. CORS aceita origens exatas de `CORS_ORIGINS` e permite credenciais.
+
+O middleware `requireAuthenticatedUser` verifica a sessão e consulta o usuário no banco em cada operação protegida. Ele rejeita contas inexistentes ou inativas e pode restringir o acesso a tipos como `EMPRESA`, `MOTORISTA` e `ADMIN`. Os handlers também validam propriedade e estado dos registros, por exemplo, para impedir acesso a demandas ou veículos de outra conta. A inativação administrativa invalida sessões associadas à conta.
+
+As rotas do frontend oferecem navegação condicional por sessão, mas não substituem as verificações do servidor. O cadastro público não cria contas `ADMIN`; o repositório oferece scripts para ambiente local e um procedimento de provisionamento administrativo.
+
+## 10. Comunicação entre React, Express e MySQL
+
+1. Uma página React coleta os dados e chama funções de `frontend/src/services/api.js`.
+2. O cliente envia uma requisição HTTP para `/api/v1`, incluindo credenciais de sessão quando necessário. Durante o desenvolvimento, o proxy do Vite encaminha `/api` para `http://localhost:3000`.
+3. O Express executa middlewares de JSON, CORS e sessão e encaminha a requisição ao handler correspondente.
+4. O handler valida campos, sessão, perfil, propriedade e transições; quando necessário, usa transação para agrupar operações relacionadas.
+5. `mysql2` envia consultas parametrizadas ao MySQL através do pool definido em `config/database.js`.
+6. O Express retorna o resultado ou erro à interface. Conteúdo privado de comprovantes e fotos é entregue por rotas autenticadas autorizadas.
+
+O frontend não acessa o MySQL diretamente. As variáveis de configuração do banco e da sessão são fornecidas ao backend pelo ambiente, não pela aplicação React.
+
+## 11. Modelo de dados e relacionamentos
+
+O schema contém oito tabelas de domínio: `usuario`, `empresa`, `motorista`, `qualificacao`, `veiculo`, `demanda`, `interesse` e `comprovante_entrega`. O armazenamento de sessão mantém também a tabela operacional `sessions`, gerenciada pela biblioteca de sessão; ela não aparece como tabela de domínio em `01_schema.sql`.
+
+Relações centrais declaradas por chaves estrangeiras: usuário–empresa e usuário–motorista; motorista–qualificação e motorista–veículo; empresa–demanda; empresa, motorista, veículo e demanda–interesse; demanda, interesse e motorista–comprovante. `interesse.demanda_id` e `interesse.veiculo_id` aceitam `NULL`; o comprovante tem referências únicas para demanda e interesse, permitindo no máximo um registro de conclusão por cada um.
+
+O MySQL garante chaves, nulabilidade, valores enumerados, índices e restrições `UNIQUE` definidos no schema. Não garante, por exemplo, que um veículo associado ao interesse pertença ao mesmo motorista, que o usuário tenha o tipo correspondente ao perfil ou que transições de status sejam autorizadas. Essas verificações são feitas pelos handlers do backend. Consulte [`02_dicionario_dados.md`](../database/02_dicionario_dados.md) e [`03_relacionamentos.md`](../database/03_relacionamentos.md); divergências entre esses documentos e o schema devem ser resolvidas tomando o SQL e o código atual como referência.
+
+## 12. Principais fluxos funcionais
+
+### Cadastro e autenticação
+
+Empresa ou motorista preenche o formulário correspondente. A API valida os dados, armazena a senha com `scrypt` e grava usuário e perfil em transação. No login, e-mail e senha são verificados e uma sessão persistida no MySQL é criada. `GET /api/v1/auth/me` informa a identidade autenticada; logout destrói a sessão e limpa o cookie.
+
+### Criação e gerenciamento de demandas
+
+Uma empresa autenticada cria uma demanda associada ao seu perfil. O painel consulta resumo, listas e detalhes, e permite editar demandas abertas ou cancelar conforme as regras de estado. Motoristas autenticados consultam demandas disponíveis. A API aplica validação de campos, propriedade da empresa e transições permitidas.
+
+### Busca de motoristas
+
+Uma empresa autenticada consulta motoristas disponíveis e ativos, com filtros de busca relacionados a veículos e qualificações. A API pagina os resultados e restringe os dados retornados.
+
+### Manifestação de interesse
+
+Um motorista autenticado pode manifestar interesse em uma demanda disponível, opcionalmente indicando veículo próprio elegível. A API verifica disponibilidade e propriedade, impede manifestações ativas duplicadas para a mesma demanda/motorista e registra prazo de resposta.
+
+### Aceitação e rejeição de interesses
+
+A empresa analisa as propostas de motoristas e pode recusar uma proposta individualmente ou aceitar uma proposta para contratar o motorista. A aceitação é executada em transação: o interesse escolhido passa a `ACEITO`, os demais interesses `PENDENTE` da demanda passam a `RECUSADO` e a demanda muda automaticamente para `EM_ANDAMENTO`. A API protege contra aceitações concorrentes. O motorista visualiza separadamente seus estados `PENDENTE`, `ACEITO` e `RECUSADO`; propostas recusadas não são tratadas como serviços contratados. O status legado `EM_NEGOCIACAO` pode permanecer no banco para compatibilidade/histórico, mas a interface não oferece ação manual de negociação. Interesses pendentes também podem expirar conforme o worker do backend.
+
+### Conclusão de transporte e comprovante de entrega
+
+O motorista responsável por interesse aceito e demanda em andamento envia uma imagem JPG ou PNG, data e horário da entrega, nome do recebedor e observações. O backend valida os dados e arquivo, salva a imagem em armazenamento privado e registra metadados em `comprovante_entrega` em conjunto com a finalização da demanda. A consulta do comprovante exige autorização.
+
+### Administração e gerenciamento de usuários
+
+O painel administrativo consulta indicadores, usuários e demandas. Uma conta `ADMIN` pode consultar detalhes e alterar o status de usuários. A inativação bloqueia acessos posteriores e invalida as sessões persistidas da conta.
+
+### Fotos de perfil dos motoristas
+
+O motorista pode enviar ou consultar sua foto de perfil. O backend valida e guarda o arquivo fora do conteúdo estático e entrega a imagem por endpoint. A consulta por outros perfis depende das regras de autorização da rota, incluindo a relação do solicitante com o motorista.
+
+## 13. Configuração e execução local
+
+O README contém o passo a passo completo. Em resumo, são necessários Node.js compatível com Vite 8, npm e MySQL 8. Crie `backend/.env` a partir de `backend/.env.example`, configure conexão MySQL e `SESSION_SECRET`; em produção, defina também a allowlist `CORS_ORIGINS` e as opções de cookie HTTPS. Para um banco local novo, execute o schema uma vez; para um banco existente, aplique somente as migrations pertinentes.
+
+Na pasta `backend/`, execute `npm ci` e `npm run dev` (API na porta 3000 por padrão). Em outro terminal, na pasta `frontend/`, execute `npm ci` e `npm run dev`; o Vite informa o endereço local e encaminha `/api` ao backend. Não compartilhe o arquivo `.env` nem utilize o script inicial de schema como migração de uma base com dados a preservar.
+
+## 14. Limitações técnicas conhecidas
+
+- Handlers HTTP, validações, regras e SQL estão próximos nos módulos de rota; não há separação atual em controllers, services e repositories.
+- As sessões têm duração configurada de 24 horas; uma política de renovação além desse prazo não está documentada como implementada.
+- CORS permite origens listadas em `CORS_ORIGINS`. Uma implantação cross-site requer configuração de cookie e proteção CSRF apropriadas ao ambiente; este documento não afirma que tal implantação esteja configurada.
+- Fotos e comprovantes usam armazenamento privado local, cuja persistência, backup e compartilhamento entre instâncias precisam ser considerados caso a infraestrutura mude.
+- A data da demanda é validada no backend quanto ao formato e validade, mas não há regra no handler para rejeitar data passada. A restrição atual no formulário é validação de frontend e pode ser contornada por chamadas diretas à API.
+- As restrições SQL entre tabelas não garantem todas as regras de domínio; autorização, propriedade e transições dependem da aplicação.
+
+## 15. Melhorias futuras
+
+As possibilidades abaixo são propostas de evolução e não componentes ou funcionalidades que este documento considera existentes:
+
+- Separar handlers, regras de domínio e persistência em camadas dedicadas, se o crescimento do sistema justificar essa manutenção.
+- Definir política de renovação de sessão, CSRF e configuração de cookies conforme o ambiente de implantação.
+- Definir a estratégia de armazenamento durável e compartilhado para fotos e comprovantes se houver mais de uma instância ou mudança do armazenamento local.
+- Avaliar se a regra de data futura deve também ser aplicada no servidor, para que a API imponha a mesma regra independentemente do cliente.
+- Manter inventários de arquitetura, rotas e banco sincronizados com o código e as migrações.

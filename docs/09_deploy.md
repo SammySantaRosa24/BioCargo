@@ -15,10 +15,11 @@
 Ao iniciar, `database/render-mysql/entrypoint.sh`:
 
 1. Valida as variáveis secretas e exporta `DB_*` para a aplicação, usando `MYSQL_PASSWORD` como senha da conta de aplicação.
-2. Inicia o entrypoint oficial da imagem MySQL, que inicializa o datadir vazio, cria `biocargo` e `biocargo_app`, e executa `database/01_schema.sql` de `/docker-entrypoint-initdb.d`.
-3. Aguarda até 120 segundos e testa a conexão com `biocargo_app` e a presença das oito tabelas de negócio.
-4. Só então inicia `node /app/src/server.js`.
-5. Encaminha TERM/INT aos processos e encerra o container quando MySQL ou Express termina.
+2. Inicia em segundo plano o entrypoint oficial da imagem MySQL. Em um datadir vazio, ele cria `biocargo` e `biocargo_app` e executa `database/01_schema.sql` de `/docker-entrypoint-initdb.d`.
+3. Inicia `node /app/src/server.js` imediatamente, para que o Express abra `0.0.0.0:$PORT` enquanto MySQL e o schema inicializam.
+4. O health check retorna HTTP 503 até haver conexão com MySQL, as oito tabelas de negócio e a tabela `sessions`. As rotas da API também ficam fechadas com 503 durante esse intervalo.
+5. Depois que o schema de negócio estiver disponível, o servidor inicializa o `express-mysql-session`; somente após o armazenamento de sessão estar pronto a aplicação marca o health check como saudável e inicia o worker de expiração.
+6. Encaminha TERM/INT aos processos e encerra o container quando MySQL ou Express termina.
 
 O script SQL é executado somente pelo mecanismo oficial de primeira inicialização, quando `/var/lib/mysql` está vazio. Ele não é reaplicado a um datadir já inicializado. A perda do filesystem efêmero significa que um novo container provavelmente começará vazio e reconstruirá o schema; os dados de demonstração serão perdidos.
 

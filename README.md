@@ -1,128 +1,130 @@
 # BioCargo
 
-Plataforma web para conectar empresas a motoristas PJ qualificados para transporte biológico. O projeto usa React 19 e Vite no frontend, Node.js/Express no backend e MySQL 8. O backend expõe a API sob `/api/v1` na porta `3000`; durante o desenvolvimento, o Vite encaminha `/api` para essa porta.
+Plataforma web para conectar empresas a motoristas PJ qualificados para transporte biológico. O repositório contém uma aplicação React 19/Vite, uma API Node.js/Express 5 e o schema MySQL 8.
 
 ## Requisitos
 
-- Git
-- Node.js `^20.19.0` ou `>=22.12.0` e npm (requisito do Vite 8 usado pelo projeto)
-- MySQL 8 em execução
+- Git.
+- Node.js `^20.19.0` ou `>=22.12.0` e npm.
+- MySQL Server 8 e cliente `mysql`.
 
-## Clonar o projeto
-
-Substitua `<URL_DO_REPOSITORIO>` pela URL fornecida pela equipe:
+## Clonar
 
 ```bash
-git clone <URL_DO_REPOSITORIO>
+git clone --branch entrega/bio-cargo-final https://github.com/SammySantaRosa24/BioCargo.git
 cd BioCargo
 ```
 
-## Preparar o banco de dados
+A branch `entrega/bio-cargo-final` contém a consolidação acadêmica. Ela ficará disponível pelo comando acima depois que for enviada ao GitHub. Até esse envio, a branch existe somente no ambiente local de preparação e não pode ser obtida por um clone remoto.
 
-1. Inicie o servidor MySQL 8.
-2. Execute `database/01_schema.sql` com uma conta autorizada a criar o banco `biocargo` e suas tabelas. Por exemplo, pelo cliente MySQL:
+## Preparar um MySQL local limpo
+
+Use uma instância MySQL local dedicada ao desenvolvimento. Não aponte o `.env` local para banco de produção. Os comandos abaixo supõem MySQL em `127.0.0.1:3306`.
+
+1. Inicie o MySQL Server 8.
+2. Na raiz do repositório, execute o schema **uma única vez em um banco local novo**. Em Bash/Git Bash:
 
    ```bash
-   mysql -u root -p < database/01_schema.sql
+   mysql --host=127.0.0.1 --port=3306 --user=root --password < database/01_schema.sql
    ```
 
-   No Windows PowerShell, se o redirecionamento do arquivo não funcionar com seu cliente, abra o script em uma ferramenta MySQL e execute seu conteúdo.
+   O cliente solicitará a senha no terminal. No Windows PowerShell, use `cmd /c "mysql --host=127.0.0.1 --port=3306 --user=root --password < database\01_schema.sql"` para que o redirecionamento `<` seja processado pelo `cmd.exe`.
 
-O script cria e seleciona o banco `biocargo`. Ele contém o esquema atual do projeto. Execute-o em um banco de desenvolvimento adequado; não é um script de migração para preservar dados existentes.
+3. Crie um usuário restrito para a API. Entre no cliente MySQL como administrador (`mysql --host=127.0.0.1 --port=3306 --user=root --password`) e execute, substituindo o marcador por uma senha local forte:
 
-## Configurar e executar o backend
+   ```sql
+   CREATE USER 'biocargo_app'@'127.0.0.1' IDENTIFIED BY 'SUBSTITUA_POR_UMA_SENHA_LOCAL_FORTE';
+   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, INDEX
+     ON biocargo.* TO 'biocargo_app'@'127.0.0.1';
+   ```
 
-Em um terminal, a partir da raiz do repositório:
+   Esses privilégios cobrem as operações da API e a tabela de sessões criada pelo `express-mysql-session`. O usuário da aplicação não precisa de privilégios globais nem de `DROP`.
 
-```bash
+`database/01_schema.sql` cria o banco `biocargo` e suas oito tabelas de negócio. Ele não é um mecanismo de migração e não deve ser reaplicado sobre uma instalação com dados. Para atualizar um banco existente, revise e aplique somente as migrations versionadas em `database/migrations/`, em ordem, após backup. O backend não executa migrations automaticamente. A tabela operacional `sessions` é criada pelo armazenamento de sessão quando a API inicializa.
+
+> O script opcional `backend/scripts/startLocalMySql.ps1` apenas reinicia uma instância local pré-inicializada em `.local/mysql-data`, na porta 3307. Esse diretório não é versionado e o script não inicializa dados vazios. A instalação MySQL convencional acima é o caminho portátil para um clone novo.
+
+## Configurar e iniciar o backend
+
+Em um terminal:
+
+```powershell
 cd backend
 npm ci
+Copy-Item .env.example .env
 ```
 
-Crie `backend/.env` copiando `backend/.env.example` e configure os valores para seu MySQL local:
+Edite `backend/.env` com os dados do MySQL local. Exemplo sem credenciais reais:
 
 ```dotenv
-DB_HOST=localhost
+DB_HOST=127.0.0.1
 DB_PORT=3306
-DB_USER=seu_usuario_mysql
-DB_PASSWORD=sua_senha_mysql
+DB_USER=biocargo_app
+DB_PASSWORD=SUBSTITUA_PELA_SENHA_LOCAL
 DB_NAME=biocargo
+NODE_ENV=development
 PORT=3000
-SESSION_SECRET=seu_segredo_local_longo_e_aleatorio
+SESSION_SECRET=SUBSTITUA_POR_UM_SEGREDO_ALEATORIO_LONGO
 CORS_ORIGINS=
+SESSION_COOKIE_SAME_SITE=lax
+SESSION_COOKIE_DOMAIN=
+DB_SSL=false
 ```
 
-Use um segredo próprio e aleatório para `SESSION_SECRET`; não reutilize o valor de exemplo nem compartilhe o arquivo `.env`. O arquivo está ignorado pelo Git.
+`SESSION_SECRET` é obrigatório; gere um valor aleatório próprio e mantenha `.env` fora do Git. `DB_SSL` e `DB_SSL_CA` são opcionais para conexões MySQL que exijam TLS. Os caminhos de uploads podem ser definidos por `UPLOADS_DIR`, `DELIVERY_PROOF_STORAGE_DIR` e `DRIVER_PHOTO_STORAGE_DIR`; vazios, a aplicação usa seus diretórios locais padrão. Em produção, configure origens HTTPS exatas em `CORS_ORIGINS` e cookies seguros no ambiente do provedor.
 
-Inicie a API:
+Inicie a API na pasta `backend`:
 
 ```bash
 npm run dev
 ```
 
-O servidor inicia em `http://localhost:3000`. `npm start` executa o servidor sem o modo de observação.
+O servidor local usa `http://localhost:3000` por padrão. `npm start` inicia a API sem o modo de observação. O health check está em `/api/v1/health`; pode responder temporariamente com HTTP 503 enquanto MySQL, tabelas de negócio ou armazenamento de sessão ainda não estiverem prontos.
 
-## Configurar e executar o frontend
+## Configurar e iniciar o frontend
 
-Em outro terminal, a partir da raiz:
+Em outro terminal:
 
-```bash
+```powershell
 cd frontend
 npm ci
 npm run dev
 ```
 
-Abra o endereço local informado pelo Vite (normalmente `http://localhost:5173`). O proxy de desenvolvimento encaminha requisições `/api` para `http://localhost:3000`; mantenha o backend em execução para usar cadastro e login integrados.
+Abra a URL exibida pelo Vite (normalmente `http://localhost:5173`). Em desenvolvimento, o proxy do Vite encaminha `/api` para `http://localhost:3000`; não é necessário definir `VITE_API_URL` para esse fluxo. Para uma API hospedada em outra origem, configure `VITE_API_URL` com a origem base do backend, sem acrescentar `/api/v1`.
 
-### Banco MySQL local provisório
+## Testes, lint e build
 
-Neste computador, o MySQL 8 pode ser executado sem iniciar o serviço Windows, usando a porta `3307` e os dados em `.local/mysql-data` (pasta ignorada pelo Git). O backend lê a conexão de `backend/.env`, também ignorado pelo Git. Para reiniciar o servidor local depois que ele for encerrado:
-
-```powershell
-cd backend
-npm run db:start:local
-```
-
-O schema isolado se chama `biocargo_test_local`; o `.env` local já está configurado para ele. Os dados de teste não são enviados ao repositório.
-
-Para gerar o build do frontend:
+Execute cada comando no diretório do respectivo pacote:
 
 ```bash
+# Backend
+cd backend
+npm test
+
+# Frontend, em outro terminal ou após concluir o backend
+cd frontend
+npm test
+npm run lint
 npm run build
 ```
 
-## Estado atual
+`npm run test:mysql` no backend é um teste de integração que exige um banco MySQL configurado para testes. Não o execute apontando para dados importantes ou de produção. O build do frontend gera os arquivos em `frontend/dist`; não existe script de build na raiz do repositório.
 
-Estão implementados no backend cadastro de empresa e motorista PJ, login com sessão persistida no MySQL, consulta da sessão atual, logout, verificação de saúde da API/conexão com banco, consulta/atualização dos próprios perfis, gestão de veículos e qualificações, disponibilidade, busca, interesses e inativação administrativa. Rotas protegidas exigem sessão ativa e o tipo de conta correspondente. O teste específico do logout ainda está pendente. Para origens diferentes no mesmo site, configure `CORS_ORIGINS` com origens exatas separadas por vírgula; sem configuração, use same-origin/Vite proxy. Uma implantação cross-site precisa de política adicional de cookie e CSRF.
+## Fluxos disponíveis
 
-O contrato de endpoints e seus status está em [`docs/05_contrato_api_endpoints.md`](docs/05_contrato_api_endpoints.md). O estado e as instruções de transferência do backend estão em [`docs/06_handoff_backend_rafael.md`](docs/06_handoff_backend_rafael.md).
+O sistema inclui cadastro de empresas e motoristas PJ, login e sessões MySQL, painéis de empresa/motorista/ADMIN, gestão de demandas, propostas/interesses, serviços em andamento, comprovante e histórico. A aceitação de uma proposta muda a demanda para `EM_ANDAMENTO` e recusa as demais propostas pendentes em transação. O motorista contratado conclui o serviço enviando o comprovante. A validação de data passada na criação da demanda é feita no frontend.
 
-### Dashboard da empresa
+O painel ADMIN original em `/admin` exige uma conta `ADMIN`. A área `/admin-demo` é somente leitura: exige uma sessão autenticada e ativa, apresenta dados agregados e listagens minimizadas, e não concede operações administrativas. A API continua responsável pela autorização; esconder um link no frontend não substitui essa proteção.
 
-Após login com uma conta `EMPRESA`, o frontend abre `/empresa`. O painel usa a sessão atual e dados reais da API. Em bancos já criados, aplique as migrações pendentes em ordem; a migração `20261123_002_create_demanda.sql` cria `demanda` e relaciona `interesse.demanda_id`.
+## Publicação demonstrativa
 
-## Contas locais de teste
+A configuração de publicação é descrita em [`docs/09_deploy.md`](docs/09_deploy.md). Ela prepara frontend Vercel e serviço Docker Render com MySQL no mesmo container para demonstração. Esse MySQL usa armazenamento efêmero sem disco persistente; os dados podem ser perdidos em suspensão, reinício ou novo deploy. Não use essa configuração para dados de produção ou como substituto de backup.
 
-O seed cria contas fictícias somente quando `NODE_ENV` está definido como `development` ou `test`. Configure `NODE_ENV=development` no `backend/.env` e, dentro da pasta `backend`, execute:
+## Documentação
 
-```bash
-npm run seed:test
-```
-
-O seed é idempotente: se e-mail ou documento já estiver cadastrado, ele ignora a conta existente e não altera nem remove registros. As senhas são armazenadas com o mesmo hash `scrypt` usado pelo login. Nunca execute em produção.
-
-Credenciais exclusivas para testes locais:
-
-| Perfil | E-mail | CNPJ | CPF | Senha |
-|---|---|---|---|---|
-| Empresa | `empresa.teste@biocargo.local` | `00000000000191` | — | `BioCargo@123` |
-| Motorista PJ | `motorista.teste@biocargo.local` | `00000000000272` | `00000000191` | `BioCargo@123` |
-
-## Painel administrativo e fotos de motorista
-
-- O painel `ADMIN` fica em `/admin` e usa dados reais da API; os endpoints administrativos aceitam apenas sessao `ADMIN`.
-- Para semear uma conta ADMIN local de teste, configure `NODE_ENV=development`, `ADMIN_EMAIL` e `ADMIN_PASSWORD` (minimo de 12 caracteres) no ambiente do terminal e execute `cd backend; npm run seed:admin:test`. O seed e idempotente para o mesmo e-mail, nunca promove contas existentes e nao grava credenciais no repositorio. `npm run admin:provision` continua disponivel para provisionamento pontual.
-- A foto de perfil do motorista e opcional, JPG/JPEG/PNG ate 5 MB. Os arquivos sao privados; configure `DRIVER_PHOTO_STORAGE_DIR` para o diretorio local de armazenamento. Empresas veem fotos apenas de prestadores disponiveis ou com interesse relacionado.
-- A conclusao de transporte exige comprovante de imagem, data, horario, nome de recebedor e observacoes nao vazias. A migracao `20261123_005_require_delivery_observations.sql` preenche registros antigos sem observacao com texto de legado antes de impor `NOT NULL`.
-- Para bancos existentes, aplique em ordem as migracoes `20261123_004_add_driver_profile_photo.sql` e `20261123_005_require_delivery_observations.sql` apos as migracoes anteriores. As migracoes versionadas usam o banco `biocargo`.
-- Contrato dos novos endpoints: [`docs/07_admin_fotos_conclusao.md`](docs/07_admin_fotos_conclusao.md).
+- [`docs/04_arquitetura_geral.md`](docs/04_arquitetura_geral.md): arquitetura, módulos, autenticação e fluxos.
+- [`database/02_dicionario_dados.md`](database/02_dicionario_dados.md): tabelas e colunas do schema.
+- [`database/03_relacionamentos.md`](database/03_relacionamentos.md): chaves, cardinalidades e diagrama ER.
+- [`docs/08_ferramentas_tecnologias.md`](docs/08_ferramentas_tecnologias.md): ferramentas e tecnologias da atividade acadêmica.
+- [`docs/09_deploy.md`](docs/09_deploy.md): configuração e limitações do deploy demonstrativo.

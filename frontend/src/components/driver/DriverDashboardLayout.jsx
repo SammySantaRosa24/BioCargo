@@ -36,6 +36,7 @@ export default function DriverDashboardLayout() {
       <nav aria-label="Navegação do dashboard">
         <NavLink to="/motorista" end>Visão geral</NavLink>
         <NavLink to="/motorista/perfil">Meu perfil</NavLink>
+        <Link to="/admin-demo">Painel demonstrativo</Link>
         <a href="#oportunidades">Oportunidades</a>
         <a href="#meus-servicos">Meus serviços</a>
         <a href="#historico">Histórico</a>

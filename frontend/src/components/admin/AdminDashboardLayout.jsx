@@ -36,6 +36,7 @@ export default function AdminDashboardLayout() {
         <NavLink to="/admin" end>Visão geral</NavLink>
         <NavLink to="/admin/usuarios">Usuários</NavLink>
         <NavLink to="/admin/demandas">Demandas</NavLink>
+        <Link to="/admin-demo">Visão demonstrativa</Link>
         <Link to="/">Voltar ao site</Link>
       </nav>
       <div className="company-sidebar__account"><span>{user?.email || 'Administrador'}</span><button type="button" onClick={logout}>Sair da conta</button></div>

@@ -19,6 +19,7 @@ import AdminUsersPage from '../pages/AdminUsersPage.jsx'
 import AdminUserDetailPage from '../pages/AdminUserDetailPage.jsx'
 import AdminDemandsPage from '../pages/AdminDemandsPage.jsx'
 import AdminDemandDetailPage from '../pages/AdminDemandDetailPage.jsx'
+import AdminDemoPage from '../pages/AdminDemoPage.jsx'
 
 function AppRoutes() {
   return (
@@ -41,6 +42,7 @@ function AppRoutes() {
           <Route index element={<DriverDashboardPage />} />
           <Route path="perfil" element={<DriverProfilePage />} />
         </Route>
+        <Route path="/admin-demo" element={<AdminDemoPage />} />
         <Route path="/admin" element={<AdminDashboardLayout />}>
           <Route index element={<AdminDashboardPage />} />
           <Route path="usuarios" element={<AdminUsersPage />} />
