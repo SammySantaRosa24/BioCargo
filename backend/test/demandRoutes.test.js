@@ -28,6 +28,9 @@ function makePool() {
   let nextDemandId = 1;
   let nextInterestId = 1;
   const calls = [];
+  const transactionEvents = [];
+  const demandLocks = new Map();
+  let failWhenSqlIncludes = '';
 
   function ownedDemand(id, companyId) {
     return demands.find((demand) => demand.id === Number(id) && demand.empresaId === Number(companyId));
@@ -35,6 +38,7 @@ function makePool() {
 
   async function execute(sql, values = []) {
     calls.push({ sql, values });
+    if (failWhenSqlIncludes && sql.includes(failWhenSqlIncludes)) throw new Error('simulated database failure');
     if (sql.includes('FROM usuario')) {
       const id = Number(values[0]);
       const type = id <= 2 ? 'EMPRESA' : 'MOTORISTA';
@@ -45,6 +49,14 @@ function makePool() {
       return userId <= 2 ? [[{ id: userId * 10 }]] : [[]];
     }
     if (sql.startsWith('SELECT id FROM motorista WHERE usuario_id')) return [[{ id: 30 }]];
+    if (sql.startsWith('SELECT id, status FROM demanda WHERE id = ? AND empresa_id = ? FOR UPDATE')) {
+      const demand = demands.find((item) => item.id === Number(values[0]) && item.empresaId === Number(values[1]));
+      return [demand ? [{ id: demand.id, status: demand.status }] : []];
+    }
+    if (sql.trimStart().startsWith('SELECT id, status FROM interesse') && sql.includes('FOR UPDATE')) {
+      const interest = interests.find((item) => item.id === Number(values[0]) && item.demandaId === Number(values[1]) && item.empresaId === Number(values[2]));
+      return [interest ? [{ id: interest.id, status: interest.status }] : []];
+    }
     if (sql.startsWith('SELECT id, empresa_id FROM demanda')) {
       const demand = demands.find((item) => item.id === Number(values[0]) && ['ABERTA', 'EM_NEGOCIACAO'].includes(item.status));
       return [demand ? [{ id: demand.id, empresa_id: demand.empresaId }] : []];
@@ -150,30 +162,98 @@ function makePool() {
     if (sql.includes('SELECT i.id, i.status') && sql.includes('FROM interesse i')) {
       return [interests.filter((item) => item.demandaId === Number(values[0])).map((item) => ({ ...item }))];
     }
-    if (sql.startsWith('UPDATE interesse i INNER JOIN demanda')) {
-      const [status, interestId, demandId, companyId] = values;
+    if (sql.trimStart().startsWith('UPDATE interesse i INNER JOIN demanda')) {
+      const [interestId, demandId, companyId] = values;
       const item = interests.find((interest) => interest.id === Number(interestId) && interest.demandaId === Number(demandId));
       if (!item || !ownedDemand(demandId, companyId) || item.status !== 'PENDENTE') return [{ affectedRows: 0 }];
-      item.status = status;
+      item.status = 'RECUSADO';
+      return [{ affectedRows: 1 }];
+    }
+    if (sql.trimStart().startsWith("UPDATE interesse SET status = 'ACEITO'")) {
+      const [interestId, demandId, companyId] = values;
+      const item = interests.find((interest) => interest.id === Number(interestId) && interest.demandaId === Number(demandId) && interest.empresaId === Number(companyId) && interest.status === 'PENDENTE');
+      if (!item) return [{ affectedRows: 0 }];
+      item.status = 'ACEITO';
+      return [{ affectedRows: 1 }];
+    }
+    if (sql.trimStart().startsWith("UPDATE interesse SET status = 'RECUSADO'")) {
+      const [demandId, companyId, selectedId] = values;
+      let affectedRows = 0;
+      for (const item of interests) {
+        if (item.demandaId === Number(demandId) && item.empresaId === Number(companyId) && item.id !== Number(selectedId) && item.status === 'PENDENTE') {
+          item.status = 'RECUSADO';
+          affectedRows++;
+        }
+      }
+      return [{ affectedRows }];
+    }
+    if (sql.trimStart().startsWith("UPDATE demanda SET status = 'EM_ANDAMENTO'")) {
+      const [id, companyId] = values;
+      const demand = ownedDemand(id, companyId);
+      if (!demand || !['ABERTA', 'EM_NEGOCIACAO'].includes(demand.status)) return [{ affectedRows: 0 }];
+      demand.status = 'EM_ANDAMENTO';
       return [{ affectedRows: 1 }];
     }
     return [[]];
   }
 
+  async function acquireDemandLock(id) {
+    const previous = demandLocks.get(Number(id)) || Promise.resolve();
+    let unlock;
+    const current = new Promise((resolve) => { unlock = resolve; });
+    const tail = previous.then(() => current);
+    demandLocks.set(Number(id), tail);
+    await previous;
+    return () => {
+      unlock();
+      if (demandLocks.get(Number(id)) === tail) demandLocks.delete(Number(id));
+    };
+  }
+
   const pool = {
-    demands, interests, calls, execute,
+    demands, interests, calls, transactionEvents, execute,
+    failOnSql(sqlFragment) { failWhenSqlIncludes = sqlFragment; },
     async getConnection() {
+      let releaseDemandLock;
+      let snapshot;
+      let transactionStarted = false;
+      const restoreRows = (rows, savedRows) => {
+        const currentById = new Map(rows.map((row) => [row.id, row]));
+        const restoredRows = savedRows.map((savedRow) => {
+          const current = currentById.get(savedRow.id);
+          if (!current) return structuredClone(savedRow);
+          Object.assign(current, structuredClone(savedRow));
+          return current;
+        });
+        rows.splice(0, rows.length, ...restoredRows);
+      };
+      const restoreSnapshot = () => {
+        if (!snapshot) return;
+        restoreRows(demands, snapshot.demands);
+        restoreRows(interests, snapshot.interests);
+        snapshot = null;
+      };
+      const releaseLock = () => {
+        releaseDemandLock?.();
+        releaseDemandLock = undefined;
+      };
       return {
-        execute,
-        async beginTransaction() {},
-        async commit() {},
-        async rollback() {},
-        release() {},
+        async execute(sql, values = []) {
+          if (!releaseDemandLock && /FROM\s+demanda[\s\S]*FOR UPDATE/i.test(sql)) {
+            releaseDemandLock = await acquireDemandLock(values[0]);
+            snapshot = { demands: structuredClone(demands), interests: structuredClone(interests) };
+          }
+          return execute(sql, values);
+        },
+        async beginTransaction() { transactionStarted = true; transactionEvents.push('begin'); },
+        async commit() { transactionStarted = false; snapshot = null; transactionEvents.push('commit'); releaseLock(); },
+        async rollback() { if (transactionStarted) { restoreSnapshot(); transactionStarted = false; transactionEvents.push('rollback'); } releaseLock(); },
+        release() { releaseLock(); },
       };
     },
     createInterest(demandId, motoristaId) {
       const demand = demands.find((item) => item.id === demandId);
-      const interest = { id: nextInterestId++, demandaId: demandId, motoristaId, empresaId: demand.empresaId * 10, status: 'PENDENTE', dataCriacao: '2026-11-23T12:00:00Z' };
+      const interest = { id: nextInterestId++, demandaId: demandId, motoristaId, empresaId: demand.empresaId, status: 'PENDENTE', dataCriacao: '2026-11-23T12:00:00Z' };
       interests.push(interest);
       demand.totalInteresses++;
       return interest;
@@ -199,6 +279,24 @@ async function withApi(run) {
   } finally {
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
+}
+
+async function createDemand(base, userId = 1) {
+  const response = await fetch(`${base}/api/v1/companies/me/demands`, {
+    method: 'POST',
+    headers: { 'x-test-user': String(userId), 'content-type': 'application/json' },
+    body: JSON.stringify(input()),
+  });
+  assert.equal(response.status, 201);
+  return (await response.json()).data;
+}
+
+async function acceptInterest(base, demandId, interestId, userId = 1) {
+  return fetch(`${base}/api/v1/companies/me/demands/${demandId}/interests/${interestId}`, {
+    method: 'PATCH',
+    headers: { 'x-test-user': String(userId), 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'ACEITO' }),
+  });
 }
 
 test('company publishes, lists, edits and starts only its own demand; driver completion owns finalization', async () => {
@@ -289,17 +387,144 @@ test('drivers can register a demand interest and the company can review it', asy
     assert.equal(listed.length, 1);
     assert.equal(listed[0].motoristaNome, 'Motorista de teste');
 
-    const accepted = await fetch(`${base}/api/v1/companies/me/demands/${demandId}/interests/${applicationBody.id}`, {
-      method: 'PATCH', headers: companyHeaders, body: JSON.stringify({ status: 'ACEITO' }),
-    });
-    assert.equal((await accepted.json()).data.status, 'ACEITO');
-    const cancelAccepted = await fetch(`${base}/api/v1/companies/me/demands/${demandId}/cancel`, {
-      method: 'POST', headers: companyHeaders,
-    });
-    assert.equal(cancelAccepted.status, 409);
     const duplicate = await fetch(`${base}/api/v1/demands/${demandId}/interests`, {
       method: 'POST', headers: { 'x-test-user': '3', 'content-type': 'application/json' }, body: JSON.stringify({}),
     });
     assert.equal(duplicate.status, 409);
+
+    const accepted = await fetch(`${base}/api/v1/companies/me/demands/${demandId}/interests/${applicationBody.id}`, {
+      method: 'PATCH', headers: companyHeaders, body: JSON.stringify({ status: 'ACEITO' }),
+    });
+    assert.equal((await accepted.json()).data.status, 'ACEITO');
+    assert.equal(pool.demands.find((item) => item.id === demandId).status, 'EM_ANDAMENTO');
+    const cancelAccepted = await fetch(`${base}/api/v1/companies/me/demands/${demandId}/cancel`, {
+      method: 'POST', headers: companyHeaders,
+    });
+    assert.equal(cancelAccepted.status, 409);
+  });
+});
+
+test('accepting a demand proposal starts the demand and rejects only its other pending proposals', async () => {
+  await withApi(async (base, pool) => {
+    const created = await createDemand(base);
+    const demand = pool.demands.find((item) => item.id === created.id);
+    demand.status = 'EM_NEGOCIACAO';
+    const selected = pool.createInterest(demand.id, 31);
+    const pending = pool.createInterest(demand.id, 32);
+    const alreadyRejected = pool.createInterest(demand.id, 33); alreadyRejected.status = 'RECUSADO';
+    const expired = pool.createInterest(demand.id, 34); expired.status = 'EXPIRADO';
+    const cancelled = pool.createInterest(demand.id, 35); cancelled.status = 'CANCELADO';
+
+    const response = await acceptInterest(base, demand.id, selected.id);
+    const responseBody = await response.json();
+    assert.equal(response.status, 200);
+    assert.deepEqual(responseBody.data, { id: selected.id, demandaId: demand.id, status: 'ACEITO' });
+    assert.equal(selected.status, 'ACEITO');
+    assert.equal(pending.status, 'RECUSADO');
+    assert.equal(alreadyRejected.status, 'RECUSADO');
+    assert.equal(expired.status, 'EXPIRADO');
+    assert.equal(cancelled.status, 'CANCELADO');
+    assert.equal(demand.status, 'EM_ANDAMENTO');
+    assert.deepEqual(pool.transactionEvents, ['begin', 'commit']);
+  });
+});
+
+test('the company can still refuse an individual pending proposal without starting the demand', async () => {
+  await withApi(async (base, pool) => {
+    const created = await createDemand(base);
+    const refused = pool.createInterest(created.id, 31);
+    const otherPending = pool.createInterest(created.id, 32);
+    const response = await fetch(`${base}/api/v1/companies/me/demands/${created.id}/interests/${refused.id}`, {
+      method: 'PATCH',
+      headers: { 'x-test-user': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'RECUSADO' }),
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).data.status, 'RECUSADO');
+    assert.equal(refused.status, 'RECUSADO');
+    assert.equal(otherPending.status, 'PENDENTE');
+    assert.equal(pool.demands[0].status, 'ABERTA');
+  });
+});
+
+test('a proposal cannot be accepted when another proposal is already accepted for the demand', async () => {
+  await withApi(async (base, pool) => {
+    const created = await createDemand(base);
+    const accepted = pool.createInterest(created.id, 31); accepted.status = 'ACEITO';
+    const pending = pool.createInterest(created.id, 32);
+
+    const response = await acceptInterest(base, created.id, pending.id);
+    assert.equal(response.status, 409);
+    assert.equal(accepted.status, 'ACEITO');
+    assert.equal(pending.status, 'PENDENTE');
+    assert.equal(pool.demands[0].status, 'ABERTA');
+    assert.equal(pool.transactionEvents.at(-1), 'rollback');
+  });
+});
+
+test('concurrent acceptances for one demand contract exactly one driver', async () => {
+  await withApi(async (base, pool) => {
+    const created = await createDemand(base);
+    const first = pool.createInterest(created.id, 31);
+    const second = pool.createInterest(created.id, 32);
+
+    const responses = await Promise.all([
+      acceptInterest(base, created.id, first.id),
+      acceptInterest(base, created.id, second.id),
+    ]);
+    const statuses = await Promise.all(responses.map((response) => response.status));
+    assert.deepEqual(statuses.sort(), [200, 409]);
+    assert.equal(pool.interests.filter((item) => item.demandaId === created.id && item.status === 'ACEITO').length, 1);
+    assert.equal(pool.interests.filter((item) => item.demandaId === created.id && item.status === 'RECUSADO').length, 1);
+    assert.equal(pool.demands[0].status, 'EM_ANDAMENTO');
+  });
+});
+
+test('acceptance failure rolls back the selected interest, other interests, and demand status', async () => {
+  await withApi(async (base, pool) => {
+    const created = await createDemand(base);
+    const selected = pool.createInterest(created.id, 31);
+    const pending = pool.createInterest(created.id, 32);
+    pool.failOnSql("UPDATE demanda SET status = 'EM_ANDAMENTO'");
+
+    const response = await acceptInterest(base, created.id, selected.id);
+    assert.equal(response.status, 500);
+    assert.equal(selected.status, 'PENDENTE');
+    assert.equal(pending.status, 'PENDENTE');
+    assert.equal(pool.demands[0].status, 'ABERTA');
+    assert.equal(pool.transactionEvents.at(-1), 'rollback');
+  });
+});
+
+test('only the owning company can accept and the selected interest must belong to the specified demand', async () => {
+  await withApi(async (base, pool) => {
+    const firstDemand = await createDemand(base);
+    const secondDemand = await createDemand(base);
+    const firstInterest = pool.createInterest(firstDemand.id, 31);
+    const secondInterest = pool.createInterest(secondDemand.id, 32);
+
+    const otherCompany = await acceptInterest(base, firstDemand.id, firstInterest.id, 2);
+    assert.equal(otherCompany.status, 404);
+    const wrongDemand = await acceptInterest(base, firstDemand.id, secondInterest.id);
+    assert.equal(wrongDemand.status, 404);
+    assert.equal(firstInterest.status, 'PENDENTE');
+    assert.equal(secondInterest.status, 'PENDENTE');
+    assert.equal(pool.demands.every((item) => item.status === 'ABERTA'), true);
+  });
+});
+
+test('cancelled, finalized, and expired demands cannot accept a proposal', async () => {
+  await withApi(async (base, pool) => {
+    for (const status of ['CANCELADA', 'FINALIZADA', 'EXPIRADA']) {
+      const created = await createDemand(base);
+      pool.demands.find((item) => item.id === created.id).status = status;
+      const interest = pool.createInterest(created.id, 31);
+
+      const response = await acceptInterest(base, created.id, interest.id);
+      assert.equal(response.status, 409, `expected ${status} demand to reject acceptance`);
+      assert.equal(interest.status, 'PENDENTE');
+      assert.equal(pool.demands.find((item) => item.id === created.id).status, status);
+    }
   });
 });

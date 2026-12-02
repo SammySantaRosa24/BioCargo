@@ -222,25 +222,106 @@ export function createDemandRouter(pool) {
     if (!req.body || Object.keys(req.body).length !== 1 || !['ACEITO', 'RECUSADO'].includes(nextStatus)) {
       return res.status(400).json({ message: 'status deve ser ACEITO ou RECUSADO.' });
     }
-    try {
-      const companyId = await getCompanyId(pool, req.authenticatedUser.id);
-      if (!companyId) return res.status(404).json({ message: 'Perfil de empresa não encontrado.' });
-      if (nextStatus === 'ACEITO') {
-        const [alreadyAssigned] = await pool.execute(
-          `SELECT id FROM interesse WHERE demanda_id = ? AND status = 'ACEITO' LIMIT 1`, [demandId]
+    if (nextStatus === 'RECUSADO') {
+      try {
+        const companyId = await getCompanyId(pool, req.authenticatedUser.id);
+        if (!companyId) return res.status(404).json({ message: 'Perfil de empresa não encontrado.' });
+        const [result] = await pool.execute(
+          `UPDATE interesse i INNER JOIN demanda d ON d.id = i.demanda_id
+           SET i.status = 'RECUSADO' WHERE i.id = ? AND i.demanda_id = ? AND d.empresa_id = ?
+             AND d.status IN ('ABERTA', 'EM_NEGOCIACAO') AND i.status = 'PENDENTE'`,
+          [interestId, demandId, companyId]
         );
-        if (alreadyAssigned.length) return res.status(409).json({ message: 'A demanda já possui motorista aceito.' });
+        if (!result.affectedRows) return res.status(404).json({ message: 'Manifestação pendente não encontrada para esta demanda.' });
+        return res.status(200).json({ data: { id: interestId, demandaId: demandId, status: 'RECUSADO' } });
+      } catch {
+        return failure(res);
       }
-      const [result] = await pool.execute(
-        `UPDATE interesse i INNER JOIN demanda d ON d.id = i.demanda_id
-         SET i.status = ? WHERE i.id = ? AND i.demanda_id = ? AND d.empresa_id = ?
-           AND d.status IN ('ABERTA', 'EM_NEGOCIACAO') AND i.status = 'PENDENTE'`,
-        [nextStatus, interestId, demandId, companyId]
+    }
+
+    let connection;
+    let transactionStarted = false;
+    const rollbackResponse = async (status, message) => {
+      await connection.rollback();
+      transactionStarted = false;
+      return res.status(status).json({ message });
+    };
+
+    try {
+      connection = await pool.getConnection();
+      await connection.beginTransaction();
+      transactionStarted = true;
+
+      const companyId = await getCompanyId(connection, req.authenticatedUser.id);
+      if (!companyId) return await rollbackResponse(404, 'Perfil de empresa não encontrado.');
+
+      // Locking the demand serializes all acceptances for it. Driver interest
+      // creation also locks this row before inserting, so it cannot race the
+      // automatic assignment and enter after the demand has started.
+      const [demands] = await connection.execute(
+        'SELECT id, status FROM demanda WHERE id = ? AND empresa_id = ? FOR UPDATE',
+        [demandId, companyId]
       );
-      if (!result.affectedRows) return res.status(404).json({ message: 'Manifestação pendente não encontrada para esta demanda.' });
-      return res.status(200).json({ data: { id: interestId, demandaId: demandId, status: nextStatus } });
+      const demand = demands[0];
+      if (!demand) return await rollbackResponse(404, 'Demanda não encontrada.');
+      if (!['ABERTA', 'EM_NEGOCIACAO'].includes(demand.status)) {
+        return await rollbackResponse(409, 'A demanda não está em um estado que permita aceitar propostas.');
+      }
+
+      const [interests] = await connection.execute(
+        `SELECT id, status FROM interesse
+         WHERE id = ? AND demanda_id = ? AND empresa_id = ? FOR UPDATE`,
+        [interestId, demandId, companyId]
+      );
+      const selectedInterest = interests[0];
+      if (!selectedInterest) return await rollbackResponse(404, 'Manifestação não encontrada para esta demanda.');
+      if (selectedInterest.status !== 'PENDENTE') {
+        return await rollbackResponse(409, 'Somente manifestações pendentes podem ser aceitas.');
+      }
+
+      const [alreadyAssigned] = await connection.execute(
+        `SELECT id FROM interesse WHERE demanda_id = ? AND status = 'ACEITO' LIMIT 1 FOR UPDATE`,
+        [demandId]
+      );
+      if (alreadyAssigned.length) {
+        return await rollbackResponse(409, 'A demanda já possui motorista aceito.');
+      }
+
+      const [accepted] = await connection.execute(
+        `UPDATE interesse SET status = 'ACEITO'
+         WHERE id = ? AND demanda_id = ? AND empresa_id = ? AND status = 'PENDENTE'`,
+        [interestId, demandId, companyId]
+      );
+      if (!accepted.affectedRows) {
+        return await rollbackResponse(409, 'A manifestação mudou de estado; atualize a página e tente novamente.');
+      }
+
+      await connection.execute(
+        `UPDATE interesse SET status = 'RECUSADO'
+         WHERE demanda_id = ? AND empresa_id = ? AND id <> ? AND status = 'PENDENTE'`,
+        [demandId, companyId, interestId]
+      );
+
+      const [updatedDemand] = await connection.execute(
+        `UPDATE demanda SET status = 'EM_ANDAMENTO'
+         WHERE id = ? AND empresa_id = ? AND status IN ('ABERTA', 'EM_NEGOCIACAO')`,
+        [demandId, companyId]
+      );
+      if (!updatedDemand.affectedRows) {
+        return await rollbackResponse(409, 'A demanda mudou de estado; atualize a página e tente novamente.');
+      }
+
+      await connection.commit();
+      transactionStarted = false;
+      return res.status(200).json({ data: { id: interestId, demandaId: demandId, status: 'ACEITO' } });
     } catch {
+      if (connection && transactionStarted) {
+        await connection.rollback().catch(() => {});
+        transactionStarted = false;
+      }
       return failure(res);
+    } finally {
+      connection?.release();
     }
   });
 

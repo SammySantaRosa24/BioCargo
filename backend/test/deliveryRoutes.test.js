@@ -9,13 +9,28 @@ import { deflateSync } from 'node:zlib';
 import { createDeliveryRouter } from '../src/routes/deliveryRoutes.js';
 
 function makePool() {
-  const state = { status: 'EM_ANDAMENTO', proof: null };
+  const state = { status: 'EM_ANDAMENTO', proof: null, services: [
+    { ownerUserId: 3, interesseStatus: 'RECUSADO', statusDemanda: 'EM_ANDAMENTO', demandaId: 12 },
+    { ownerUserId: 5, interesseStatus: 'RECUSADO', statusDemanda: 'EM_ANDAMENTO', demandaId: 17 },
+    { ownerUserId: 3, interesseStatus: 'ACEITO', statusDemanda: 'EM_ANDAMENTO', demandaId: 8 },
+    { ownerUserId: 3, interesseStatus: 'PENDENTE', statusDemanda: 'ABERTA', demandaId: 13 },
+    { ownerUserId: 3, interesseStatus: 'ACEITO', statusDemanda: 'FINALIZADA', demandaId: 14 },
+  ] };
   async function execute(sql, values = []) {
     if (sql.includes('FROM usuario')) {
       const id = Number(values[0]);
       return [[{ id, tipo_usuario: id === 1 || id === 2 ? 'EMPRESA' : id === 4 ? 'ADMIN' : 'MOTORISTA', status: 1 }]];
     }
     if (sql.includes('SELECT id FROM empresa WHERE usuario_id')) return [[{ id: Number(values[0]) * 10 }]];
+    if (sql.includes('FROM interesse i INNER JOIN motorista m') && sql.includes('AS interesseStatus')) {
+      const [ownerUserId, group] = values;
+      const rows = state.services.filter((service) => service.ownerUserId === Number(ownerUserId) && (
+        (group === 'recusadas' && service.interesseStatus === 'RECUSADO') ||
+        (group === 'ativas' && ['PENDENTE', 'ACEITO'].includes(service.interesseStatus) && !['FINALIZADA', 'CANCELADA', 'EXPIRADA'].includes(service.statusDemanda)) ||
+        (group === 'historico' && (['FINALIZADA', 'CANCELADA', 'EXPIRADA'].includes(service.statusDemanda) || service.interesseStatus === 'CANCELADO') && service.interesseStatus !== 'RECUSADO')
+      ));
+      return [rows];
+    }
     if (sql.includes('SELECT d.id, d.status AS demandaStatus')) {
       return [Number(values[1]) === 3 ? [{ id: 8, demandaStatus: state.status, interesseId: 9, motoristaId: 30 }] : []];
     }
@@ -130,5 +145,42 @@ test('completion rejects unauthenticated users, other drivers, missing fields, a
     assert.equal((await fetch(`${base}/api/v1/drivers/me/services/8/complete`, { method: 'POST', headers: { 'x-test-user': '3' }, body: empty })).status, 422);
     const badDate = completionForm(); badDate.set('dataEntrega', '2026-02-31');
     assert.equal((await fetch(`${base}/api/v1/drivers/me/services/8/complete`, { method: 'POST', headers: { 'x-test-user': '3' }, body: badDate })).status, 422);
+  });
+});
+
+test('drivers can list only their own refused proposals separately from active services and history', async () => {
+  await withApi(async (base, pool) => {
+    const refused = await fetch(`${base}/api/v1/drivers/me/services?grupo=recusadas`, { headers: { 'x-test-user': '3' } });
+    assert.equal(refused.status, 200);
+    const refusedRows = (await refused.json()).data;
+    assert.deepEqual(refusedRows.map(({ interesseStatus, demandaId }) => ({ interesseStatus, demandaId })), [
+      { interesseStatus: 'RECUSADO', demandaId: 12 },
+    ]);
+    const otherDriverRefused = await fetch(`${base}/api/v1/drivers/me/services?grupo=recusadas`, { headers: { 'x-test-user': '5' } });
+    assert.equal(otherDriverRefused.status, 200);
+    assert.deepEqual((await otherDriverRefused.json()).data.map(({ demandaId }) => demandaId), [17]);
+
+    const active = await fetch(`${base}/api/v1/drivers/me/services?grupo=ativas`, { headers: { 'x-test-user': '3' } });
+    assert.equal(active.status, 200);
+    assert.deepEqual((await active.json()).data.map((service) => service.interesseStatus).sort(), ['ACEITO', 'PENDENTE']);
+
+    const history = await fetch(`${base}/api/v1/drivers/me/services?grupo=historico`, { headers: { 'x-test-user': '3' } });
+    assert.equal(history.status, 200);
+    assert.deepEqual((await history.json()).data.map(({ interesseStatus, statusDemanda }) => ({ interesseStatus, statusDemanda })), [
+      { interesseStatus: 'ACEITO', statusDemanda: 'FINALIZADA' },
+    ]);
+
+    const unauthenticated = await fetch(`${base}/api/v1/drivers/me/services?grupo=recusadas`);
+    assert.equal(unauthenticated.status, 401);
+  });
+});
+
+test('refused proposals cannot be requested as active services or history', async () => {
+  await withApi(async (base) => {
+    const active = await fetch(`${base}/api/v1/drivers/me/services?grupo=ativas`, { headers: { 'x-test-user': '3' } });
+    const history = await fetch(`${base}/api/v1/drivers/me/services?grupo=historico`, { headers: { 'x-test-user': '3' } });
+    assert.equal(active.status, 200);
+    assert.equal(history.status, 200);
+    assert.equal((await history.json()).data.some((service) => service.interesseStatus === 'RECUSADO'), false);
   });
 });

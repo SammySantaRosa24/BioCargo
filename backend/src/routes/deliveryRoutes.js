@@ -38,9 +38,8 @@ export function createDeliveryRouter(pool, { storageDir = DEFAULT_STORAGE } = {}
 
   router.get('/drivers/me/services', requireDriver, async (req, res) => {
     const group = req.query.grupo || 'ativas';
-    if (Object.keys(req.query).some((key) => key !== 'grupo') || !['ativas', 'historico'].includes(group)) return res.status(400).json({ message: 'grupo deve ser ativas ou historico.' });
+    if (Object.keys(req.query).some((key) => key !== 'grupo') || !['ativas', 'historico', 'recusadas'].includes(group)) return res.status(400).json({ message: 'grupo deve ser ativas, historico ou recusadas.' });
     try {
-      const states = group === 'historico' ? ['FINALIZADA', 'CANCELADA'] : ['PENDENTE', 'ACEITO'];
       const [rows] = await pool.execute(
         `SELECT i.id AS interesseId, i.status AS interesseStatus, i.observacao_cancelamento AS motivoCancelamento,
           d.id AS demandaId, d.titulo, d.descricao, d.porte, d.tipo_transporte AS tipoTransporte,
@@ -57,9 +56,10 @@ export function createDeliveryRouter(pool, { storageDir = DEFAULT_STORAGE } = {}
          LEFT JOIN comprovante_entrega c ON c.demanda_id = d.id
          WHERE m.usuario_id = ? AND i.demanda_id IS NOT NULL AND
           ((? = 'ativas' AND i.status IN ('PENDENTE','ACEITO') AND d.status NOT IN ('FINALIZADA','CANCELADA','EXPIRADA')) OR
-           (? = 'historico' AND (d.status IN ('FINALIZADA','CANCELADA','EXPIRADA') OR i.status = 'CANCELADO')))
+           (? = 'historico' AND (d.status IN ('FINALIZADA','CANCELADA','EXPIRADA') OR i.status = 'CANCELADO') AND i.status <> 'RECUSADO') OR
+           (? = 'recusadas' AND i.status = 'RECUSADO'))
          ORDER BY d.data_transporte DESC, i.id DESC LIMIT 200`,
-        [req.authenticatedUser.id, group, group]
+        [req.authenticatedUser.id, group, group, group]
       );
       return res.json({ data: rows });
     } catch { return res.status(500).json({ message: 'Não foi possível carregar seus serviços.' }); }
