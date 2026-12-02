@@ -22,6 +22,15 @@ export DB_CONNECTION_LIMIT=5
 export UPLOADS_DIR="${UPLOADS_DIR:-/tmp/biocargo-uploads}"
 export NODE_ENV=production
 
+if ! command -v timeout >/dev/null 2>&1; then
+  echo "The MySQL image is missing the timeout utility required for bounded readiness checks." >&2
+  exit 1
+fi
+
+# Fail immediately with a visible runtime error instead of hiding Node startup
+# failures inside the database readiness loop.
+node --version
+
 mkdir -p "$UPLOADS_DIR"
 
 MYSQL_PID=
@@ -35,7 +44,9 @@ stop_children() {
     kill -TERM "$API_PID" 2>/dev/null || true
   fi
   if [[ -n "$MYSQL_PID" ]] && kill -0 "$MYSQL_PID" 2>/dev/null; then
-    kill -TERM "$MYSQL_PID" 2>/dev/null || true
+    MYSQL_PWD="$MYSQL_ROOT_PASSWORD" timeout --signal=TERM --kill-after=1s 3s \
+      mysqladmin --protocol=TCP --host=127.0.0.1 --port=3306 --user=root shutdown \
+      >/dev/null 2>&1 || kill -TERM "$MYSQL_PID" 2>/dev/null || true
   fi
 
   [[ -z "$API_PID" ]] || wait "$API_PID" 2>/dev/null || true
@@ -51,54 +62,55 @@ MYSQL_PID=$!
 
 echo "Waiting for MySQL and the eight BioCargo business tables."
 database_ready=false
-for attempt in $(seq 1 120); do
+last_probe_error="MySQL is still initializing."
+readiness_deadline=$((SECONDS + 90))
+required_tables=(usuario empresa motorista qualificacao veiculo demanda interesse comprovante_entrega)
+while (( SECONDS < readiness_deadline )); do
   if ! kill -0 "$MYSQL_PID" 2>/dev/null; then
     wait "$MYSQL_PID" || true
     echo "MySQL exited before becoming ready." >&2
-    exit 1
+    stop_children 1
   fi
 
-  if node --input-type=module >/dev/null 2>&1 <<'NODE'
-import mysql from 'mysql2/promise';
+  remaining_seconds=$((readiness_deadline - SECONDS))
+  probe_timeout=3
+  if (( remaining_seconds < probe_timeout )); then probe_timeout=$remaining_seconds; fi
 
-const expectedTables = [
-  'usuario', 'empresa', 'motorista', 'qualificacao',
-  'veiculo', 'demanda', 'interesse', 'comprovante_entrega'
-];
-let connection;
-try {
-  connection = await mysql.createConnection({
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT),
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME,
-    connectTimeout: 1500
-  });
-  const placeholders = expectedTables.map(() => '?').join(',');
-  const [rows] = await connection.execute(
-    `SELECT COUNT(*) AS table_count
-       FROM information_schema.tables
-      WHERE table_schema = ? AND table_name IN (${placeholders})`,
-    [process.env.DB_NAME, ...expectedTables]
-  );
-  if (Number(rows[0].table_count) !== expectedTables.length) process.exitCode = 1;
-} catch {
-  process.exitCode = 1;
-} finally {
-  await connection?.end().catch(() => {});
-}
-NODE
-  then
-    database_ready=true
-    break
+  if (( probe_timeout > 0 )); then
+    if table_list=$(MYSQL_PWD="$MYSQL_PASSWORD" timeout --signal=TERM --kill-after=1s "${probe_timeout}s" \
+      mysql --protocol=TCP --connect-timeout=2 --host=127.0.0.1 --port=3306 \
+        --user="$MYSQL_USER" --database="$MYSQL_DATABASE" --batch --skip-column-names \
+        --execute='SHOW TABLES' 2>&1); then
+      missing_table=
+      for required_table in "${required_tables[@]}"; do
+        table_found=false
+        while IFS= read -r listed_table; do
+          if [[ "$listed_table" == "$required_table" ]]; then
+            table_found=true
+            break
+          fi
+        done <<<"$table_list"
+        if [[ "$table_found" != true ]]; then
+          missing_table="$required_table"
+          break
+        fi
+      done
+
+      if [[ -z "$missing_table" ]]; then
+        database_ready=true
+        break
+      fi
+      last_probe_error="Schema is incomplete; missing table $missing_table."
+    else
+      last_probe_error="MySQL client readiness probe failed or timed out: $table_list"
+    fi
   fi
-  sleep 1
+  sleep 1 || true
 done
 
 if [[ "$database_ready" != true ]]; then
-  echo "MySQL did not become ready with the complete BioCargo schema within 120 seconds." >&2
-  exit 1
+  echo "MySQL did not become ready with all eight BioCargo tables within 90 seconds. $last_probe_error" >&2
+  stop_children 1
 fi
 
 echo "MySQL and schema are ready; starting the Express API."
