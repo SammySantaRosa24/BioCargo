@@ -12,6 +12,7 @@ COPY --from=backend-deps /build/backend/node_modules /app/node_modules
 COPY backend/package.json /app/package.json
 COPY backend/src /app/src
 COPY database/01_schema.sql /docker-entrypoint-initdb.d/10-biocargo-schema.sql
+COPY database/migrations/20261208_001_create_legal_acceptance.sql /docker-entrypoint-initdb.d/20-legal-acceptance.sql
 COPY database/render-mysql/my.cnf /etc/mysql/conf.d/biocargo.cnf
 COPY database/render-mysql/entrypoint.sh /usr/local/bin/biocargo-entrypoint.sh
 
