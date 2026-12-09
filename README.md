@@ -42,6 +42,8 @@ Use uma instância MySQL local dedicada ao desenvolvimento. Não aponte o `.env`
 
 `database/01_schema.sql` cria o banco `biocargo` e suas oito tabelas de negócio. Ele não é um mecanismo de migração e não deve ser reaplicado sobre uma instalação com dados. Para atualizar um banco existente, revise e aplique somente as migrations versionadas em `database/migrations/`, em ordem, após backup. O backend não executa migrations automaticamente. A tabela operacional `sessions` é criada pelo armazenamento de sessão quando a API inicializa.
 
+Toda instalação que use cadastro com aceite legal deve aplicar `database/migrations/20261208_001_create_legal_acceptance.sql` depois da criação do schema base e antes de usar a API atualizada. Ela cria `aceite_documento` e seus triggers sem alterar dados existentes. A API mantém o health check em HTTP 503 até essa tabela e `sessions` estarem prontas. O schema inicial continua sem essa tabela; a migration versionada também é necessária em bancos novos.
+
 > O script opcional `backend/scripts/startLocalMySql.ps1` apenas reinicia uma instância local pré-inicializada em `.local/mysql-data`, na porta 3307. Esse diretório não é versionado e o script não inicializa dados vazios. A instalação MySQL convencional acima é o caminho portátil para um clone novo.
 
 ## Configurar e iniciar o backend

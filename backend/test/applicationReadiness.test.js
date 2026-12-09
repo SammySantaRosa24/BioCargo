@@ -39,7 +39,7 @@ async function withReadinessServer(run) {
 
 test('health and business routes remain unavailable until all tables and session store are ready', async () => {
   await withReadinessServer(async ({ pool, readiness, get }) => {
-    assert.equal(REQUIRED_APPLICATION_TABLES.length, 9);
+    assert.equal(REQUIRED_APPLICATION_TABLES.length, 10);
     assert.equal((await get('/api/v1/health')).status, 503);
     assert.equal((await get('/api/v1/business')).status, 503);
 

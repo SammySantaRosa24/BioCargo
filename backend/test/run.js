@@ -13,4 +13,6 @@ import './adminRoutes.test.js';
 import './adminDemoRoutes.test.js';
 import './csrfProtection.test.js';
 import './applicationReadiness.test.js';
+import './legalAcceptance.test.js';
+import './registrationRoutes.test.js';
 import './storagePaths.test.js';

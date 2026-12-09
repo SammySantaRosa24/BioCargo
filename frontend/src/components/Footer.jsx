@@ -14,6 +14,8 @@ function Footer() {
           <Link to="/motoristas-pj">Motoristas PJ</Link>
           <Link to="/login">Entrar</Link>
           <Link to="/cadastro">Criar conta</Link>
+          <Link to="/termos-de-uso">Termos de Uso</Link>
+          <Link to="/politica-de-privacidade">Política de Privacidade</Link>
         </div>
       </div>
       <div className="container site-footer__bottom">

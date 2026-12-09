@@ -157,6 +157,22 @@ Em todas as tabelas, `NOT NULL` é indicado como obrigatório e `NULL` como opci
 
 A tabela operacional não declara chave estrangeira para `usuario`; a relação entre a sessão e a conta está no conteúdo da sessão gerenciado pela aplicação.
 
+## Registro de aceites legais (migration)
+
+A migration `migrations/20261208_001_create_legal_acceptance.sql` adiciona `aceite_documento` sem alterar nem preencher dados das tabelas existentes. Cada cadastro grava duas linhas associadas ao novo `usuario.id`: `TERMOS_DE_USO` com natureza `ACEITE` e `POLITICA_DE_PRIVACIDADE` com natureza `CIENCIA`. `tipo_perfil` registra o perfil definido pela rota; `versao_documento` vem da configuração do servidor; `aceito_em` recebe `CURRENT_TIMESTAMP(6)` do MySQL.
+
+| Coluna | Tipo | Nulabilidade | Chave/restrição | Padrão | Finalidade |
+|---|---|---|---|---|---|
+| `id` | `BIGINT UNSIGNED AUTO_INCREMENT` | `NOT NULL` | PK | — | Identificador do registro. |
+| `usuario_id` | `INT` | `NOT NULL` | FK `fk_aceite_documento_usuario` → `usuario(id)` | — | Conta a que o registro pertence. |
+| `tipo_perfil` | `ENUM('EMPRESA','MOTORISTA')` | `NOT NULL` | — | — | Perfil definido pelo endpoint de cadastro. |
+| `tipo_documento` | `ENUM('TERMOS_DE_USO','POLITICA_DE_PRIVACIDADE')` | `NOT NULL` | — | — | Documento individual relacionado ao registro. |
+| `natureza_registro` | `ENUM('ACEITE','CIENCIA')` | `NOT NULL` | `CHECK chk_aceite_documento_natureza` | — | Distingue o aceite dos termos da ciência da política. |
+| `versao_documento` | `VARCHAR(30)` | `NOT NULL` | Parte de `uq_aceite_documento_usuario_versao` | — | Versão definida pelo backend. |
+| `aceito_em` | `DATETIME(6)` | `NOT NULL` | — | `CURRENT_TIMESTAMP(6)` | Horário de inserção gerado pelo MySQL. |
+
+O índice único impede duplicar a mesma versão de documento por usuário. Triggers da migration rejeitam `UPDATE` e `DELETE` sobre registros de aceite.
+
 ## 5. Índices e restrições no schema principal
 
 - Todas as oito tabelas possuem `id INT AUTO_INCREMENT PRIMARY KEY`.

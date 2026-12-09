@@ -607,4 +607,12 @@ Em bancos existentes, execute `database/migrations/20261123_002_create_demanda.s
 
 ## Atualizacao: painel ADMIN, fotos de motorista e conclusao obrigatoria
 
+## Atualização: documentos legais e aceite no cadastro
+
+Os formulários públicos de empresa e motorista exigem `aceiteLegal: true`. A caixa representa o aceite dos Termos de Uso e a ciência da Política de Privacidade. O backend rejeita a ausência ou valor inválido antes de abrir transação. O cliente não envia versão, perfil nem horário: esses valores são definidos pela rota/configuração do backend e pelo `CURRENT_TIMESTAMP(6)` do MySQL.
+
+Na mesma transação de criação da conta, `POST /api/v1/auth/register/company` e `POST /api/v1/auth/register/driver` inserem uma linha `TERMOS_DE_USO`/`ACEITE` e outra `POLITICA_DE_PRIVACIDADE`/`CIENCIA` em `aceite_documento`. Falha de qualquer inserção desfaz a conta e os dados de perfil/veículos. Versões correntes: `1.0` para ambos. A migration `database/migrations/20261208_001_create_legal_acceptance.sql` deve ser aplicada antes da inicialização da API atualizada.
+
+As páginas públicas são `/termos-de-uso` (conteúdo do Apêndice A) e `/politica-de-privacidade` (Apêndice B) do Relatório Final Revisado. O e-mail informado para contato é `samy.fsrosa@senacsp.edu.br`. A identificação do controlador/operador e a data de vigência continuam pendentes; o Apêndice C não compõe o aceite.
+
 Consulte [docs/07_admin_fotos_conclusao.md](07_admin_fotos_conclusao.md) para rotas, campos, permissoes, provisionamento local e migracoes. O endpoint de conclusao exige comprovante, data, horario, recebedor e observacoes nao vazias. O antigo status de etapa futura do painel ADMIN foi substituido pelas rotas implementadas e documentadas.

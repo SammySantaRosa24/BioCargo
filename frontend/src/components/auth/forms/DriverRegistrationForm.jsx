@@ -5,6 +5,7 @@ import PasswordConfirmationFields from '../PasswordConfirmationFields.jsx'
 import CnpjField from '../CnpjField.jsx'
 import { isValidCpf, isValidCnpj, normalizeCnpj } from '../../../utils/brazilianDocuments.js'
 import { registerDriver } from '../../../services/api.js'
+import LegalAcceptanceField from '../LegalAcceptanceField.jsx'
 
 const MAX_VEHICLE_YEAR = new Date().getFullYear() + 1
 
@@ -42,6 +43,7 @@ function DriverRegistrationForm() {
     const email = formData.get('email')
     const password = formData.get('password')
     const confirmPassword = formData.get('confirmPassword')
+    const aceiteLegal = formData.get('aceiteLegal')
 
     const nextErrors = {}
 
@@ -55,6 +57,10 @@ function DriverRegistrationForm() {
 
     if (password !== confirmPassword) {
       nextErrors.confirmPassword = 'As senhas não coincidem.'
+    }
+
+    if (aceiteLegal !== 'true') {
+      nextErrors.aceiteLegal = 'É necessário aceitar os Termos de Uso e confirmar ciência da Política de Privacidade.'
     }
 
     if (profilePhoto && !['image/jpeg', 'image/png'].includes(profilePhoto.type)) {
@@ -80,6 +86,7 @@ function DriverRegistrationForm() {
         telefone: telefone.trim() || null,
         email: email.trim().toLowerCase(),
         senha: password,
+        aceiteLegal: true,
         veiculos: vehicles.map((vehicle) => ({ ...vehicle, ano: Number(vehicle.ano) })),
         fotoPerfil: profilePhoto,
       })
@@ -219,6 +226,7 @@ function DriverRegistrationForm() {
         </section>
 
         <PasswordConfirmationFields errors={errors} />
+        <LegalAcceptanceField error={errors.aceiteLegal} />
       </div>
 
       <button

@@ -20,6 +20,8 @@ import AdminUserDetailPage from '../pages/AdminUserDetailPage.jsx'
 import AdminDemandsPage from '../pages/AdminDemandsPage.jsx'
 import AdminDemandDetailPage from '../pages/AdminDemandDetailPage.jsx'
 import AdminDemoPage from '../pages/AdminDemoPage.jsx'
+import TermsOfUsePage from '../pages/TermsOfUsePage.jsx'
+import PrivacyPolicyPage from '../pages/PrivacyPolicyPage.jsx'
 
 function AppRoutes() {
   return (
@@ -29,6 +31,8 @@ function AppRoutes() {
         <Route path="/empresas" element={<AudiencePage audience="companies" />} />
         <Route path="/motoristas-pj" element={<AudiencePage audience="drivers" />} />
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/termos-de-uso" element={<TermsOfUsePage />} />
+        <Route path="/politica-de-privacidade" element={<PrivacyPolicyPage />} />
         <Route path="/cadastro" element={<SignupTypePage />} />
         <Route path="/cadastro/empresa" element={<CompanySignupPage />} />
         <Route path="/cadastro/motorista" element={<DriverSignupPage />} />

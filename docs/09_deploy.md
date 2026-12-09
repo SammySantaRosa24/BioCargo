@@ -25,6 +25,8 @@ O script SQL é executado somente pelo mecanismo oficial de primeira inicializa�
 
 O `express-mysql-session` cria a tabela `sessions` depois que a API inicia. O health check exige as oito tabelas de negócio e `sessions`, além de conseguir consultar o MySQL; ele permanece não saudável até essa tabela operacional estar disponível.
 
+A migration `database/migrations/20261208_001_create_legal_acceptance.sql` adiciona `aceite_documento` e os triggers que impedem alterações nos registros. Aplique-a manualmente com a conta de banco autorizada após a criação do schema base e antes de usar a nova versão da API, tanto em instalações existentes quanto em bancos novos. A API inclui a tabela no readiness check e responderá HTTP 503 até ela existir. Não reaplique o schema inicial para obter essa alteração.
+
 ## Memória
 
 O limite total do serviço gratuito é 512 MB. `database/render-mysql/my.cnf` adota um perfil conservador: buffer pool InnoDB de 64 MB, até 10 conexões, Performance Schema desligado e buffers por conexão reduzidos. A aplicação recebe `DB_CONNECTION_LIMIT=5` e `NODE_OPTIONS=--max-old-space-size=128`.

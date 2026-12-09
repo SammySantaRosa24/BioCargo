@@ -189,3 +189,10 @@ Os módulos `backend/src/routes/` aplicam regras da aplicação para complementa
 - Prazo de resposta, expiração de interesse, transições de interesse/demanda, disponibilidade e acesso a arquivos são regras de aplicação, não regras relacionais garantidas pelas FKs.
 
 Para os relacionamentos de motorista, veículo, interesse e comprovante, portanto, o modelo garante as referências individuais declaradas, mas a correspondência entre essas entidades depende também das verificações do backend.
+
+### `usuario` — `aceite_documento` (adicionada por migration)
+
+- FK: `aceite_documento.usuario_id` → `usuario.id` (`fk_aceite_documento_usuario`), `NOT NULL`.
+- Cada registro pertence a exatamente um usuário; um usuário pode ter vários registros de documentos, inclusive versões futuras.
+- A unicidade `(usuario_id, tipo_documento, versao_documento)` evita duplicidade da mesma versão por conta. O `CHECK` relaciona Termos de Uso a `ACEITE` e Política de Privacidade a `CIENCIA`.
+- Triggers impedem atualização e exclusão dos registros pela aplicação.

@@ -5,6 +5,7 @@ import PasswordConfirmationFields from '../PasswordConfirmationFields.jsx'
 import CnpjField from '../CnpjField.jsx'
 import { isValidCnpj, normalizeCnpj } from '../../../utils/brazilianDocuments.js'
 import { registerCompany } from '../../../services/api.js'
+import LegalAcceptanceField from '../LegalAcceptanceField.jsx'
 
 function CompanyRegistrationForm() {
   const [cnpjValue, setCnpjValue] = useState('')
@@ -30,6 +31,7 @@ function CompanyRegistrationForm() {
     const email = formData.get('email')
     const password = formData.get('password')
     const confirmPassword = formData.get('confirmPassword')
+    const aceiteLegal = formData.get('aceiteLegal')
 
     const nextErrors = {}
 
@@ -39,6 +41,10 @@ function CompanyRegistrationForm() {
 
     if (password !== confirmPassword) {
       nextErrors.confirmPassword = 'As senhas não coincidem.'
+    }
+
+    if (aceiteLegal !== 'true') {
+      nextErrors.aceiteLegal = 'É necessário aceitar os Termos de Uso e confirmar ciência da Política de Privacidade.'
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -58,6 +64,7 @@ function CompanyRegistrationForm() {
         telefone: telefone.trim() || null,
         email: email.trim().toLowerCase(),
         senha: password,
+        aceiteLegal: true,
       })
 
       setFeedback({
@@ -122,6 +129,7 @@ function CompanyRegistrationForm() {
         />
 
         <PasswordConfirmationFields errors={errors} />
+        <LegalAcceptanceField error={errors.aceiteLegal} />
       </div>
 
       <button

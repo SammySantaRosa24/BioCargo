@@ -7,6 +7,7 @@ export const REQUIRED_APPLICATION_TABLES = Object.freeze([
   'demanda',
   'interesse',
   'comprovante_entrega',
+  'aceite_documento',
   'sessions'
 ]);
 
